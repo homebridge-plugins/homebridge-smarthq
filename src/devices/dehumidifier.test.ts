@@ -5,6 +5,8 @@ import {
   currentHumidity,
   fanToSpeed,
   hasMediumFan,
+  hasSmartDry,
+  isSmartDry,
   SmartHQDehumidifier,
   speedToFan,
   targetHumidity,
@@ -67,6 +69,17 @@ describe('dehumidifier erd values', () => {
     expect(dehumidifierModel.estimate({
       erd: (code: string) => erds[code],
     } as any, dehumidifierModel.defaults).watts).toBe(1)
+  })
+
+  it('reads smart dry as the fan byte 10 both logged units sent (#124)', () => {
+    expect(isSmartDry('10')).toBe(true)
+    expect(isSmartDry('08')).toBe(false)
+    expect(isSmartDry('00')).toBe(false)
+    expect(isSmartDry(undefined)).toBe(false)
+    // 0x7B0B: smart dry is bit 16; unreadable means offer it
+    expect(hasSmartDry(undefined)).toBe(true)
+    expect(hasSmartDry('1E')).toBe(true)
+    expect(hasSmartDry('0E')).toBe(false)
   })
 
   it('reads the bucket full bit', () => {
@@ -140,9 +153,12 @@ describe('dehumidifier accessory', () => {
     }
   }
 
-  function build(available?: string) {
+  function build(available?: string, options: Record<string, unknown> = {}, existing: string[] = []) {
     const services = new Map<string, ReturnType<typeof makeService>>()
     services.set('AccessoryInformation', makeService())
+    for (const name of existing) {
+      services.set(name, makeService())
+    }
     const accessory = {
       UUID: 'dhum-uuid',
       displayName: 'Dehumidifier',
@@ -163,7 +179,7 @@ describe('dehumidifier accessory', () => {
         }
       }),
     }
-    const device = { applianceId: 'D1' } as any
+    const device = { applianceId: 'D1', ...options } as any
     const platform = {
       api: {
         hap: { Characteristic, Service: Characteristic },
@@ -260,5 +276,61 @@ describe('dehumidifier accessory', () => {
     dhum.onErdUpdate('0x7a00', '10')
     dhum.onErdUpdate('0x7a00', '00')
     expect(services.get('Dehumidifier')!.values.get('RotationSpeed')).toBe(100)
+  })
+
+  describe('smart dry switch', () => {
+    it('is only added when showSmartDrySwitch is on, and removed again when it is turned off', () => {
+      expect(build().services.has('Smart Dry')).toBe(false)
+      expect(build(undefined, { showSmartDrySwitch: true }).services.has('Smart Dry')).toBe(true)
+      const turnedOff = build(undefined, {}, ['Smart Dry'])
+      expect(turnedOff.accessory.removeService).toHaveBeenCalled()
+      expect(turnedOff.services.has('Smart Dry')).toBe(false)
+    })
+
+    it('is removed on a unit whose fan list has no smart dry', async () => {
+      const without = build('0E', { showSmartDrySwitch: true })
+      await without.dhum.readFanSpeeds()
+      expect(without.services.has('Smart Dry')).toBe(false)
+      const withIt = build('1E', { showSmartDrySwitch: true })
+      await withIt.dhum.readFanSpeeds()
+      expect(withIt.services.has('Smart Dry')).toBe(true)
+    })
+
+    it('turns smart dry on, and off back to the last manual speed', async () => {
+      const { dhum, services, writeErd } = build(undefined, { showSmartDrySwitch: true })
+      const on = services.get('Smart Dry')!.handlers.get('On')!
+      await on.set!(true)
+      expect(writeErd).toHaveBeenLastCalledWith('0x7A00', '10')
+      dhum.onErdUpdate('0x7a00', '04')
+      await on.set!(false)
+      expect(writeErd).toHaveBeenLastCalledWith('0x7A00', '04')
+    })
+
+    it('goes back to low when no manual speed is known', async () => {
+      const { services, writeErd } = build(undefined, { showSmartDrySwitch: true })
+      await services.get('Smart Dry')!.handlers.get('On')!.set!(false)
+      expect(writeErd).toHaveBeenLastCalledWith('0x7A00', '02')
+    })
+
+    it('reads and follows smart dry from the unit, as logged on an AWHL50LD (#124)', async () => {
+      const { dhum, services, erds } = build(undefined, { showSmartDrySwitch: true })
+      const smartDry = services.get('Smart Dry')!
+      erds['0x7A00'] = '10'
+      expect(await smartDry.handlers.get('On')!.get!()).toBe(true)
+      dhum.onErdUpdate('0x7a00', '08')
+      expect(smartDry.values.get('On')).toBe(false)
+      expect(services.get('Dehumidifier')!.values.get('RotationSpeed')).toBe(100)
+      dhum.onErdUpdate('0x7a00', '10')
+      expect(smartDry.values.get('On')).toBe(true)
+      // the speed tile stays where it was
+      expect(services.get('Dehumidifier')!.values.get('RotationSpeed')).toBe(100)
+    })
+
+    it('turns off when a fan speed is chosen in HomeKit', async () => {
+      const { dhum, services } = build(undefined, { showSmartDrySwitch: true })
+      dhum.onErdUpdate('0x7a00', '10')
+      await services.get('Dehumidifier')!.handlers.get('RotationSpeed')!.set!(100)
+      expect(services.get('Smart Dry')!.values.get('On')).toBe(false)
+    })
   })
 })

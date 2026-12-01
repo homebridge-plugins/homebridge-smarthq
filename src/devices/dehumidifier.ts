@@ -10,10 +10,12 @@
  * - 0x7B02 target humidity stepped 23, 28 ... 50 as the app went 35% ... 80%
  * - 0x7A00 fan went 08, 04, 02 for High, Medium, Low
  * - 0x7B01 current humidity read 013C, the low byte being 60 %
+ * - 0x7A00 went 10 when the app chose Smart Dry, on both an AWHL50LD and an
+ *   ADSE50WWT (gehome writes 00 for it, which no unit has been seen to report)
  *
- * ⚠️ Smart Dry is NOT written from HomeKit. gehome sends 00 for it, but an
- * ADSE50WWT reported 10 between High and Low, so the byte is not settled.
- * A Smart Dry reading leaves the fan speed tile where it was.
+ * Smart Dry has no place in HomeKit's dehumidifier, so it gets its own switch,
+ * off by default (`showSmartDrySwitch`), like the oven's mode switches. A Smart
+ * Dry reading leaves the fan speed tile where it was.
  */
 import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge'
 
@@ -32,6 +34,13 @@ const HUMIDITY_STEP = 5
 export const FAN_LOW = '02'
 export const FAN_MEDIUM = '04'
 export const FAN_HIGH = '08'
+/** Smart Dry, as both logged units reported it (#124). */
+export const FAN_SMART_DRY = '10'
+
+/** Whether a fan byte is Smart Dry. */
+export function isSmartDry(value: string | undefined): boolean {
+  return value?.toUpperCase() === FAN_SMART_DRY
+}
 
 /** The current humidity (0x7B01): gehome keeps only the low byte. */
 export function currentHumidity(value: string | undefined): number | undefined {
@@ -72,6 +81,17 @@ export function hasMediumFan(available: string | undefined): boolean {
     return true
   }
   return (Number.parseInt(available, 16) & 4) === 4
+}
+
+/**
+ * Whether the unit offers Smart Dry, from 0x7B0B (bit 16 in gehome's layout).
+ * When the ERD cannot be read, it is offered, as both logged units have it.
+ */
+export function hasSmartDry(available: string | undefined): boolean {
+  if (!available || !/^[0-9a-f]+$/i.test(available)) {
+    return true
+  }
+  return (Number.parseInt(available, 16) & 16) === 16
 }
 
 /** A fan byte as a HomeKit speed, or undefined for Smart Dry and anything unknown. */
@@ -116,7 +136,10 @@ export function bucketFull(value: string | undefined): boolean | undefined {
 export class SmartHQDehumidifier extends deviceBase {
   private dehumidifier: Service
   private bucketSensor: Service
+  private smartDrySwitch?: Service
   private mediumFan = true
+  /** The last manual fan byte, so turning Smart Dry off goes back to it */
+  private manualFan?: string
 
   constructor(
     readonly platform: SmartHQPlatform,
@@ -178,12 +201,44 @@ export class SmartHQDehumidifier extends deviceBase {
       .getCharacteristic(Characteristic.OccupancyDetected)
       .onGet(async () => this.occupancy(bucketFull(await this.readErd(ERD_TYPES.DHUM_MAINTENANCE)) ?? false))
 
+    // Smart Dry: an opt-in switch, as HomeKit's dehumidifier has no place for it
+    const smartDry = this.accessory!.getService('Smart Dry')
+    if (this.device.showSmartDrySwitch) {
+      this.smartDrySwitch = smartDry
+        ?? this.accessory!.addService(Service.Switch, 'Smart Dry', 'DehumidifierSmartDry')
+      this.setServiceName(this.smartDrySwitch, 'Smart Dry')
+      this.smartDrySwitch
+        .getCharacteristic(Characteristic.On)
+        .onGet(async () => isSmartDry(await this.readErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING)))
+        .onSet(async value => this.setSmartDry(value === true))
+    } else if (smartDry) {
+      this.accessory!.removeService(smartDry)
+    }
+
     void this.readFanSpeeds()
   }
 
   /** Learn whether the unit has a medium fan, so a speed never asks for one it lacks. */
   async readFanSpeeds(): Promise<void> {
-    this.mediumFan = hasMediumFan(await this.try_get_erd_value(ERD_TYPES.AC_AVAILABLE_FAN_SPEEDS))
+    const available = await this.try_get_erd_value(ERD_TYPES.AC_AVAILABLE_FAN_SPEEDS)
+    this.mediumFan = hasMediumFan(available)
+    // A unit that says it has no Smart Dry gets no switch for it
+    if (this.smartDrySwitch && !hasSmartDry(available)) {
+      this.accessory!.removeService(this.smartDrySwitch)
+      this.smartDrySwitch = undefined
+    }
+  }
+
+  /** Smart Dry on, or off back to the last manual speed (low when none is known). */
+  async setSmartDry(on: boolean): Promise<void> {
+    if (on) {
+      await this.writeErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING, FAN_SMART_DRY)
+      return
+    }
+    const { Characteristic } = this.platform
+    const speed = Number(this.dehumidifier.getCharacteristic(Characteristic.RotationSpeed).value ?? 0)
+    const fan = this.manualFan ?? speedToFan(speed, this.mediumFan) ?? FAN_LOW
+    await this.writeErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING, fan)
   }
 
   private isOn(value: string | undefined) {
@@ -211,6 +266,9 @@ export class SmartHQDehumidifier extends deviceBase {
     const fan = speedToFan(Number(value), this.mediumFan)
     if (fan) {
       await this.writeErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING, fan)
+      // A manual speed ends Smart Dry
+      this.manualFan = fan
+      this.smartDrySwitch?.updateCharacteristic(this.platform.Characteristic.On, false)
     }
   }
 
@@ -237,9 +295,15 @@ export class SmartHQDehumidifier extends deviceBase {
         break
       }
       case normaliseErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING): {
+        if (isSmartDry(value)) {
+          this.smartDrySwitch?.updateCharacteristic(Characteristic.On, true)
+          break
+        }
         const speed = fanToSpeed(value, this.mediumFan)
         if (speed !== undefined) {
+          this.manualFan = value.toUpperCase()
           this.dehumidifier.updateCharacteristic(Characteristic.RotationSpeed, speed)
+          this.smartDrySwitch?.updateCharacteristic(Characteristic.On, false)
         }
         break
       }

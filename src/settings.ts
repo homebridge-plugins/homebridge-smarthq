@@ -69,6 +69,7 @@ export interface devicesConfig {
   showConvBakeMultiSwitch?: boolean
   showConvRoastSwitch?: boolean
   showAirFrySwitch?: boolean
+  showSmartDrySwitch?: boolean // Dehumidifier only: a switch for the unit's Smart Dry fan mode, off by default
   cookModeCavity?: 'upper' | 'lower' // which cavity the mode switches drive on a double oven
   showRunningSwitch?: boolean // laundry only: expose a read-only switch that mirrors whether the machine is running
   // Any appliance: add a tile carrying ESTIMATED watts and kWh, worked out from
