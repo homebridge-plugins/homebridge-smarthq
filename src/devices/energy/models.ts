@@ -939,6 +939,53 @@ export const airConditionerModel: EnergyModel = {
   },
 }
 
+/**
+ * Dehumidifier: fan by speed plus the compressor. Full compressor while the
+ * room is above the target humidity, a 30% duty once it is there. Defaults
+ * from an AWHL50LD, whose own power report (0xD005) read 470-520 W while
+ * running (#124).
+ */
+export const dehumidifierModel: EnergyModel = {
+  key: 'dehumidifier',
+  label: 'Dehumidifier',
+  erds: [
+    ERD_TYPES.AIR_CONDITIONER_POWER_STATUS,
+    ERD_TYPES.AIR_CONDITIONER_FAN_SETTING,
+    ERD_TYPES.DHUM_CURRENT_HUMIDITY,
+    ERD_TYPES.DHUM_TARGET_HUMIDITY,
+  ],
+  defaults: {
+    standbyWatts: 1,
+    motorWatts: 60,
+    spinWatts: 0,
+    heaterWatts: 450,
+  },
+  estimate: ({ erd }, p) => {
+    if (hex(erd(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)) !== 1) {
+      return reading(p.standbyWatts, false)
+    }
+    // FanSetting: 02 low, 04 med, 08 high; smart dry and unknown count as medium
+    const fanShare = ({ 2: 0.4, 4: 0.7, 8: 1 } as Record<number, number>)[hex(erd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING)) ?? -1] ?? 0.7
+    const current = (hex(erd(ERD_TYPES.DHUM_CURRENT_HUMIDITY)) ?? -1) & 0xFF
+    const target = hex(erd(ERD_TYPES.DHUM_TARGET_HUMIDITY))
+    const duty = target === undefined || current < 0 || current > 100
+      ? 0.6 // humidity unknown
+      : current > target
+        ? 1
+        : 0.3
+    return reading(p.standbyWatts + p.motorWatts * fanShare + p.heaterWatts * duty, true)
+  },
+  describe: ({ erd }) => {
+    if (hex(erd(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)) !== 1) {
+      return 'Off'
+    }
+    const target = hex(erd(ERD_TYPES.DHUM_TARGET_HUMIDITY))
+    return target !== undefined
+      ? `Drying to ${target}%`
+      : 'On'
+  },
+}
+
 // --- water ------------------------------------------------------------------
 
 /**
@@ -1015,6 +1062,7 @@ export const ENERGY_MODELS = {
   keurig: keurigModel,
   iceMaker: iceMakerModel,
   airConditioner: airConditionerModel,
+  dehumidifier: dehumidifierModel,
   waterHeater: waterHeaterModel,
   waterFilter: waterFilterModel,
   waterSoftener: waterSoftenerModel,
@@ -1036,6 +1084,7 @@ export const ENERGY_MODELS_BY_APPLIANCE_TYPE: Record<string, Array<keyof typeof 
   'Portable AC': ['airConditioner'],
   'Split Air Conditioner': ['airConditioner'],
   'Through Wall AC': ['airConditioner'],
+  'Dehumidifier': ['dehumidifier'],
   'Hood': ['hood'],
   'Clothes Washer': ['washer'],
   'Clothes Dryer': ['dryer'],

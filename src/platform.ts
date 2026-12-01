@@ -23,6 +23,7 @@ import { SmartHQClothesWasher } from './devices/clothesWasher.js'
 import { SmartHQCoffeeMaker } from './devices/coffeeMaker.js'
 import { SmartHQCombinationWasherDryer } from './devices/combinationWasherDryer.js'
 import { SmartHQCooktop } from './devices/cooktop.js'
+import { SmartHQDehumidifier } from './devices/dehumidifier.js'
 import { SmartHQDishDrawer } from './devices/dishDrawer.js'
 import { SmartHQDishWasher } from './devices/dishwasher.js'
 import { ENERGY_MODELS, EnergyHistory, EnergyMonitor, EnergyStore, removeEnergyServices } from './devices/energy/index.js'
@@ -661,6 +662,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       [SmartHQBeverageCenter, ENERGY_MODELS.beverageCenter],
       [SmartHQIceMaker, ENERGY_MODELS.iceMaker],
       [SmartHQAirConditioner, ENERGY_MODELS.airConditioner],
+      [SmartHQDehumidifier, ENERGY_MODELS.dehumidifier],
       [SmartHQWaterHeater, ENERGY_MODELS.waterHeater],
       [SmartHQWaterFilter, ENERGY_MODELS.waterFilter],
       [SmartHQWaterSoftener, ENERGY_MODELS.waterSoftener],
@@ -913,6 +915,10 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
               break
             case 'Beverage Center':
               await this.createSmartHQBeverageCenter(userId, device, details, features)
+              break
+            // AWHL50LD, ADSE50WWT (#124)
+            case 'Dehumidifier':
+              await this.createSmartHQDehumidifier(userId, device, details, features)
               break
             // The Profile smoker (P9SBAAS6VBB) is driven over the v2 Digital
             // Twin API, not ERDs — it publishes nothing usable on v1. See the
@@ -2076,6 +2082,67 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       accessory.displayName = await this.validateAndCleanDisplayName(displayName, 'configDeviceName', displayName)
       accessory.context.device.firmware = deviceData.firmware ?? await this.getVersion()
       accessory.control = new SmartHQCoffeeMaker(this, accessory, deviceData)
+      this.debugLog(`${deviceData.nickname} uuid: ${deviceData.applianceId}`)
+      this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+      this.accessories.push(accessory)
+    } else {
+      this.debugErrorLog(`Unable to Register new device: ${JSON.stringify(deviceData.nickname)}`)
+    }
+  }
+
+  private async createSmartHQDehumidifier(userId: any, device: any, details: any, features: any) {
+    // Merge device data
+    // `configDeviceName` is written by the device picker in the custom UI and was
+    // read by nothing, so renaming a device there had no effect at all. Resolve it
+    // once here, falling back to the appliance's own nickname.
+    const deviceData = {
+      brand: 'GE',
+      ...details,
+      ...features,
+      ...device,
+    }
+    const displayName = (deviceData as any).configDeviceName || deviceData.nickname
+
+    // Determine protocol (Matter or HAP)
+    deviceData.useMatter = this.shouldUseMatter(deviceData)
+
+    const uuid = this.api.hap.uuid.generate(deviceData.applianceId)
+    const existingAccessory = this.accessories.find(accessory => accessory.UUID === uuid)
+
+    const protocol = deviceData.useMatter ? 'Matter' : 'HAP'
+
+    if (existingAccessory) {
+      if (!deviceData.hide_device) {
+        // Check if protocol changed to Matter - if so, remove from HAP bridge
+        if (this.shouldUnregisterForMatter(existingAccessory, deviceData)) {
+          const accessory = new this.api.platformAccessory<SmartHqContext>(displayName, uuid)
+          accessory.context.device = deviceData
+          accessory.context = { device: deviceData, userId }
+          accessory.displayName = await this.validateAndCleanDisplayName(displayName, 'configDeviceName', displayName)
+          accessory.context.device.firmware = deviceData.firmware ?? await this.getVersion()
+          accessory.control = new SmartHQDehumidifier(this, accessory, deviceData)
+          this.debugLog(`${deviceData.nickname} uuid: ${deviceData.applianceId}`)
+        } else {
+          existingAccessory.context.device = deviceData
+          existingAccessory.context = { device: deviceData, userId }
+          existingAccessory.displayName = await this.validateAndCleanDisplayName(displayName, 'configDeviceName', displayName)
+          existingAccessory.context.device.firmware = deviceData.firmware ?? await this.getVersion()
+          this.api.updatePlatformAccessories([existingAccessory])
+          this.infoLog(`[${protocol}] Restoring existing accessory from cache: ${existingAccessory.displayName}`)
+          existingAccessory.control = new SmartHQDehumidifier(this, existingAccessory, deviceData)
+          this.debugLog(`${deviceData.nickname} uuid: ${deviceData.applianceId}`)
+        }
+      } else {
+        this.unregisterPlatformAccessories(existingAccessory)
+      }
+    } else if (!deviceData.hide_device && !existingAccessory) {
+      this.infoLog(`[${protocol}] Adding new accessory: ${deviceData.nickname}`)
+      const accessory = new this.api.platformAccessory<SmartHqContext>(displayName, uuid)
+      accessory.context.device = deviceData
+      accessory.context = { device: deviceData, userId }
+      accessory.displayName = await this.validateAndCleanDisplayName(displayName, 'configDeviceName', displayName)
+      accessory.context.device.firmware = deviceData.firmware ?? await this.getVersion()
+      accessory.control = new SmartHQDehumidifier(this, accessory, deviceData)
       this.debugLog(`${deviceData.nickname} uuid: ${deviceData.applianceId}`)
       this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
       this.accessories.push(accessory)

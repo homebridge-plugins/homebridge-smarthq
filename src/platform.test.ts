@@ -422,6 +422,7 @@ describe('smartHQPlatform appliance type dispatch', () => {
       dishwasher: vi.spyOn(platform as any, 'createSmartHQDishWasher').mockResolvedValue(undefined),
       dishDrawer: vi.spyOn(platform as any, 'createSmartHQDishDrawer').mockResolvedValue(undefined),
       coffeeMaker: vi.spyOn(platform as any, 'createSmartHQCoffeeMaker').mockResolvedValue(undefined),
+      dehumidifier: vi.spyOn(platform as any, 'createSmartHQDehumidifier').mockResolvedValue(undefined),
     }
     await platform.discoverDevices()
     return spies
@@ -460,6 +461,18 @@ describe('smartHQPlatform appliance type dispatch', () => {
     })
 
     expect(spies.coffeeMaker).toHaveBeenCalledTimes(1)
+    expect(mockLog.warn).not.toHaveBeenCalledWith(expect.stringContaining('Not Supported'))
+  })
+
+  it('sets up a Dehumidifier (#124)', async () => {
+    const spies = await discoverOne({
+      applianceId: 'a-7',
+      type: 'Dehumidifier',
+      nickname: 'Dehumidifier',
+      model: 'AWHL50LD',
+    })
+
+    expect(spies.dehumidifier).toHaveBeenCalledTimes(1)
     expect(mockLog.warn).not.toHaveBeenCalledWith(expect.stringContaining('Not Supported'))
   })
 

@@ -49,6 +49,7 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
 - Advantium ovens
 - Microwaves
 - Coffee and espresso makers
+- Dehumidifiers
 - Beverage centers
 - Smokers
 - Induction cooktops
@@ -80,6 +81,7 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
   | Keurig (in fridge) | tank heating | 1 / - / 700 |
   | Opal ice maker | making ice, defrosting, idle | 2 / 15 / 120 |
   | Air conditioner | power, mode, fan speed, room vs set temperature | 1 / 60 / 900 |
+  | Dehumidifier | power, fan speed, room vs target humidity | 1 / 60 / 450 |
   | Water heater | tank below set point, vacation mode | 3 / - / 550 |
   | Smoker | cooking | 2 / 30 / 800 |
   | Water filter, softener, beverage centre (always on) | fixed average | 2, 3, 35 |

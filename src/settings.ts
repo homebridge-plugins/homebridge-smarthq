@@ -279,6 +279,13 @@ export const ERD_TYPES = {
   CCM_OUT_OF_WATER: '0x9013' as const,
   CCM_CURRENT_WATER_TEMPERATURE: '0x9014' as const,
 
+  // Dehumidifier (ERD map from simbaja/gehome, checked against an AWHL50LD and
+  // an ADSE50WWT, #124). Power and fan are the air conditioner's ERDs.
+  DHUM_CURRENT_HUMIDITY: '0x7b01' as const,
+  DHUM_TARGET_HUMIDITY: '0x7b02' as const,
+  DHUM_MAINTENANCE: '0x7832' as const,
+  AC_AVAILABLE_FAN_SPEEDS: '0x7b0b' as const,
+
   AIR_FILTER_STATUS: '0x101c' as const,
   DOOR_STATUS: '0x1016' as const,
   FRIDGE_MODEL_INFO: '0x101d' as const,
