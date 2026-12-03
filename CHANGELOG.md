@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. This projec
 - feat: support the café coffee brewer: brew switch, carafe, water and temperature (#144, #152)
 - feat: support dehumidifiers: power, target humidity, fan speed and bucket full (#124)
 - feat: add an optional smart dry switch for dehumidifiers (#124)
+- fix(coffee): drop the water temperature back to the pre-brew reading after a brew (#152)
 
 ## v0.10.1 (2026-11-19)
 

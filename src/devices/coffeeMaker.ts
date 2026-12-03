@@ -7,6 +7,12 @@
  * names for its "Cafe Coffee Maker", checked against a real C7CDAASP3 log:
  * idle 0x900B = 03C304 matched the app's strength 3, 195 °F and 4 cups, and
  * 0x9000 went 00 -> 01 and 0x9014 climbed during a brew.
+ *
+ * ⚠️ 0x9014 is only reported while the machine is busy. A full brew log
+ * (#152) showed readings every second until 0x9000 went back to 00, then
+ * none at all for the next half hour, while SmartHQ kept serving the last
+ * one (188 °F). So once a brew ends, the reading is held at the last one
+ * taken before the brew started, which was the room-temperature water.
  */
 import type { PlatformAccessory, Service } from 'homebridge'
 
@@ -67,6 +73,9 @@ export class SmartHQCoffeeMaker extends deviceBase {
   private carafeSensor: Service
   private outOfWaterSensor: Service
   private waterTempSensor: Service
+  private brewing?: boolean
+  // the last water temperature reported while the machine was not brewing
+  private idleWaterTempC?: number
 
   constructor(
     readonly platform: SmartHQPlatform,
@@ -115,10 +124,24 @@ export class SmartHQCoffeeMaker extends deviceBase {
     this.setServiceName(this.waterTempSensor, 'Water Temperature')
     this.waterTempSensor
       .getCharacteristic(Characteristic.CurrentTemperature)
-      .onGet(async () => {
-        const celsius = waterTempCelsius(await this.readErd(ERD_TYPES.CCM_CURRENT_WATER_TEMPERATURE))
-        return celsius ?? this.waterTempSensor.getCharacteristic(Characteristic.CurrentTemperature).value ?? 0
-      })
+      .onGet(async () => this.currentWaterTemp())
+  }
+
+  /**
+   * The water temperature to show. While idle the machine reports nothing new
+   * and SmartHQ keeps serving the last reading of the brew, so it is not read.
+   */
+  private async currentWaterTemp(): Promise<number> {
+    const { CurrentTemperature } = this.platform.Characteristic
+    const shown = this.waterTempSensor.getCharacteristic(CurrentTemperature).value
+    const brewing = erdFlag(await this.readErd(ERD_TYPES.CCM_IS_BREWING))
+    if (brewing === false && typeof shown === 'number' && shown !== 0) {
+      return shown
+    }
+    const celsius = waterTempCelsius(await this.readErd(ERD_TYPES.CCM_CURRENT_WATER_TEMPERATURE))
+    return celsius ?? (typeof shown === 'number'
+      ? shown
+      : 0)
   }
 
   private occupancy(detected: boolean) {
@@ -155,6 +178,12 @@ export class SmartHQCoffeeMaker extends deviceBase {
         const brewing = erdFlag(value)
         if (brewing !== undefined) {
           this.brewSwitch.updateCharacteristic(Characteristic.On, brewing)
+          // the brew is over and no more readings will come: drop back to the
+          // water temperature from before it started
+          if (this.brewing && !brewing && this.idleWaterTempC !== undefined) {
+            this.waterTempSensor.updateCharacteristic(Characteristic.CurrentTemperature, this.idleWaterTempC)
+          }
+          this.brewing = brewing
         }
         break
       }
@@ -175,6 +204,9 @@ export class SmartHQCoffeeMaker extends deviceBase {
       case ERD_TYPES.CCM_CURRENT_WATER_TEMPERATURE: {
         const celsius = waterTempCelsius(value)
         if (celsius !== undefined) {
+          if (!this.brewing) {
+            this.idleWaterTempC = celsius
+          }
           this.waterTempSensor.updateCharacteristic(Characteristic.CurrentTemperature, celsius)
         }
         break

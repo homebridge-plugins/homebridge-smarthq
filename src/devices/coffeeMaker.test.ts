@@ -183,6 +183,30 @@ describe('coffee brewer accessory', () => {
     expect(services.get('Water Temperature')!.values.get('CurrentTemperature')).toBe(83.3)
   })
 
+  it('drops the water temperature back to the pre-brew reading when a brew ends (#152)', () => {
+    const { brewer, services } = build()
+    // the pushes from a real C7CDAASP3 brew: 75 °F as it wakes, 206 °F at
+    // the peak, 188 °F last, then 0x9000 goes to 00 and 0x9014 goes quiet
+    brewer.onErdUpdate('0x9014', '4B')
+    brewer.onErdUpdate('0x9000', '01')
+    brewer.onErdUpdate('0x9014', 'CE')
+    brewer.onErdUpdate('0x9014', 'BC')
+    expect(services.get('Water Temperature')!.values.get('CurrentTemperature')).toBe(86.7)
+    brewer.onErdUpdate('0x9000', '00')
+    expect(services.get('Water Temperature')!.values.get('CurrentTemperature')).toBe(23.9)
+  })
+
+  it('does not read the last brew\'s temperature back while idle (#152)', async () => {
+    const { brewer, services, erds } = build()
+    brewer.onErdUpdate('0x9014', '4B')
+    brewer.onErdUpdate('0x9000', '01')
+    brewer.onErdUpdate('0x9014', 'BC')
+    brewer.onErdUpdate('0x9000', '00')
+    // SmartHQ still answers 188 °F half an hour after the brew
+    Object.assign(erds, { '0x9000': '00', '0x9014': 'BC' })
+    expect(await services.get('Water Temperature')!.handlers.get('CurrentTemperature')!.get!()).toBe(23.9)
+  })
+
   it('removes the old placeholder services that never read anything', () => {
     const { services } = build(['Coffee Maker', 'Water Level', 'Coffee Filter'])
     expect(services.has('Coffee Maker')).toBe(false)
