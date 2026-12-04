@@ -71,6 +71,7 @@ export interface devicesConfig {
   showAirFrySwitch?: boolean
   showSmartDrySwitch?: boolean // Dehumidifier only: a switch for the unit's Smart Dry fan mode, off by default
   cookModeCavity?: 'upper' | 'lower' // which cavity the mode switches drive on a double oven
+  ovenTemperatureSource?: 'raw' | 'display' // oven only: the cavity sensor (default) or the number on the front panel (#160)
   showRunningSwitch?: boolean // laundry only: expose a read-only switch that mirrors whether the machine is running
   // Any appliance: add a tile carrying ESTIMATED watts and kWh, worked out from
   // what the appliance reports (cycle phase, mode, temperatures) since SmartHQ

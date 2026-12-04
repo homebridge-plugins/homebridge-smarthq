@@ -304,7 +304,7 @@ export class SmartHQOven extends deviceBase {
         onOff: {
           onOff: false,
         },
-        // Temperature Measurement for oven cavity (maps to UPPER_OVEN_DISPLAY_TEMPERATURE)
+        // Temperature Measurement for the oven cavity
         temperatureMeasurement: {
           measuredValue: 2000, // 20°C in 0.01°C units
           minMeasuredValue: 0,
@@ -1097,18 +1097,32 @@ export class SmartHQOven extends deviceBase {
   }
 
   /**
-   * The actual cavity temperature in °C, hex-encoded °F.
+   * The cavity temperature in °C, hex-encoded °F.
    *
-   * ⚠️ Deliberately does NOT fall back to UPPER_OVEN_DISPLAY_TEMPERATURE. The
-   * two are different measurements, not two sources for one: during a live bake
-   * in #116 the display ran 20-30°F above raw throughout, matching the
-   * appliance's front panel while raw matched the Home app. Substituting one
-   * for the other reported a wrong temperature that looked entirely plausible.
+   * ⚠️ By default this is the raw sensor, and it never falls back to
+   * UPPER_OVEN_DISPLAY_TEMPERATURE. The two are different measurements, not two
+   * sources for one: during a live bake in #116 the display ran 20-30°F above
+   * raw throughout, matching the appliance's front panel while raw matched the
+   * Home app. Substituting one for the other reported a wrong temperature that
+   * looked entirely plausible.
+   *
+   * An owner who wants the front panel's number asks for it with
+   * `ovenTemperatureSource: 'display'` (#160). Only then is the display read,
+   * with the raw sensor used when the display gives no reading.
    *
    * Returns undefined when the appliance does not answer, so a caller can tell
    * "no reading" from a real one.
    */
   private async getCavityTempC(): Promise<number | undefined> {
+    if (this.device?.ovenTemperatureSource === 'display') {
+      const display = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE)
+      const tempF = display
+        ? Number.parseInt(display, 16)
+        : Number.NaN
+      if (tempF > 0) {
+        return fToC(tempF)
+      }
+    }
     const hex = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE)
     if (!hex) {
       return undefined

@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. This projec
 - feat: add an optional smart dry switch for dehumidifiers (#124)
 - fix(coffee): drop the water temperature back to the pre-brew reading after a brew (#152)
 - fix(oven): start the oven when siri asks, which sends auto rather than heat (#159)
+- feat(oven): add an option to show the front panel temperature instead of the cavity sensor (#160)
 
 ## v0.10.1 (2026-11-19)
 

@@ -288,6 +288,26 @@
               "default": false,
               "description": "Dehumidifiers only: expose a switch for the Smart Dry fan mode. Turning it on sets Smart Dry; turning it off, or choosing a fan speed, goes back to a manual speed."
             },
+            "ovenTemperatureSource": {
+              "title": "Oven Temperature Shown",
+              "type": "string",
+              "default": "raw",
+              "description": "Ovens only: which temperature the oven tile shows. The cavity sensor is the oven's real temperature. The front panel number is what the oven itself shows, which can read 15-30°F higher while it heats. Upper (or single) oven only.",
+              "oneOf": [
+                {
+                  "title": "Cavity sensor (default)",
+                  "enum": [
+                    "raw"
+                  ]
+                },
+                {
+                  "title": "Front panel",
+                  "enum": [
+                    "display"
+                  ]
+                }
+              ]
+            },
             "cookModeCavity": {
               "title": "Mode Switches Control",
               "type": "string",
@@ -564,6 +584,7 @@
             "devices[].showAirFrySwitch",
             "devices[].showSmartDrySwitch",
             "devices[].cookModeCavity",
+            "devices[].ovenTemperatureSource",
             "devices[].showRunningSwitch",
             "devices[].showEnergy",
             "devices[].energyProtocol",

@@ -458,3 +458,38 @@ describe('starting the oven from Siri', () => {
     }
   })
 })
+
+/**
+ * The front panel's number, for owners who want it (#160). It reads 15-30F
+ * above the cavity sensor while the oven heats, so the sensor stays the default.
+ */
+describe('choosing the oven temperature shown', () => {
+  function ovenReporting(values: Record<string, string | undefined>, ovenTemperatureSource?: 'raw' | 'display') {
+    const oven = Object.create(SmartHQOven.prototype)
+    oven.try_get_erd_value = async (erd: string) => values[erd]
+    oven.device = { ovenTemperatureSource }
+    return oven
+  }
+
+  const bake = {
+    [ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE]: '0168', // 360F, the cavity sensor
+    [ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE]: '0177', // 375F, the front panel
+  }
+
+  it('shows the front panel number when asked', async () => {
+    expect(await ovenReporting(bake, 'display').getCavityTempC()).toBeCloseTo(190.56, 1)
+  })
+
+  it('keeps the cavity sensor by default and when asked for it', async () => {
+    expect(await ovenReporting(bake).getCavityTempC()).toBeCloseTo(182.22, 1)
+    expect(await ovenReporting(bake, 'raw').getCavityTempC()).toBeCloseTo(182.22, 1)
+  })
+
+  it('uses the cavity sensor when the front panel gives no reading', async () => {
+    const missing = { [ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE]: '0168' }
+    const zero = { ...missing, [ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE]: '0000' }
+
+    expect(await ovenReporting(missing, 'display').getCavityTempC()).toBeCloseTo(182.22, 1)
+    expect(await ovenReporting(zero, 'display').getCavityTempC()).toBeCloseTo(182.22, 1)
+  })
+})
