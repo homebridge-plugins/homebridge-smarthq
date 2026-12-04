@@ -484,7 +484,10 @@ export class SmartHQOven extends deviceBase {
     ovenThermostat
       .getCharacteristic(this.platform.Characteristic.TargetHeatingCoolingState)
       .setProps({
-        validValues: [0, 1],
+        // Auto is allowed only because Siri sends it for "turn on the oven"
+        // and "set the oven to 350", and HAP refused it before the plugin saw
+        // it (#159). It starts a bake, the same as Heat.
+        validValues: [0, 1, 3],
       })
       .onGet(async () => {
         const cookMode = await this.readCookMode()
@@ -492,18 +495,7 @@ export class SmartHQOven extends deviceBase {
           ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
           : this.platform.Characteristic.TargetHeatingCoolingState.OFF
       })
-      .onSet(async (value: CharacteristicValue) => {
-        if (value === this.platform.Characteristic.TargetHeatingCoolingState.HEAT) {
-          // Start a plain bake at the target temperature (mode 1 =
-          // BAKE_NOOPTION, the same as the appliance reports for a bake
-          // started at the oven itself)
-          this.infoLog(`Starting bake at ${this.lastTargetTempF}F from HomeKit`)
-          await this.writeCookMode(1, this.lastTargetTempF)
-        } else {
-          this.infoLog('Turning the oven off from HomeKit')
-          await this.writeCookMode(0, 0)
-        }
-      })
+      .onSet(async (value: CharacteristicValue) => this.setUpperTargetState(value))
     ovenThermostat
       .getCharacteristic(this.platform.Characteristic.TemperatureDisplayUnits)
       .onGet(async () => this.platform.Characteristic.TemperatureDisplayUnits.FAHRENHEIT)
@@ -893,7 +885,8 @@ export class SmartHQOven extends deviceBase {
       thermostat
         .getCharacteristic(this.platform.Characteristic.TargetHeatingCoolingState)
         .setProps({
-          validValues: [0, 1],
+          // Auto for Siri, as on the upper oven (#159)
+          validValues: [0, 1, 3],
         })
         .onGet(async () => {
           const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
@@ -901,15 +894,7 @@ export class SmartHQOven extends deviceBase {
             ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
             : this.platform.Characteristic.TargetHeatingCoolingState.OFF
         })
-        .onSet(async (value: CharacteristicValue) => {
-          if (value === this.platform.Characteristic.TargetHeatingCoolingState.HEAT) {
-            this.infoLog(`Starting a lower oven bake at ${this.lastLowerTargetTempF}F from HomeKit`)
-            await this.writeCookMode(1, this.lastLowerTargetTempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          } else {
-            this.infoLog('Turning the lower oven off from HomeKit')
-            await this.writeCookMode(0, 0, ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          }
-        })
+        .onSet(async (value: CharacteristicValue) => this.setLowerTargetState(value))
       thermostat
         .getCharacteristic(this.platform.Characteristic.TemperatureDisplayUnits)
         .onGet(async () => this.platform.Characteristic.TemperatureDisplayUnits.FAHRENHEIT)
@@ -944,6 +929,53 @@ export class SmartHQOven extends deviceBase {
           this.warnLog?.(`Lower Oven Bake handleSetOn error: ${error?.message ?? error}`)
         }
       })
+  }
+
+  /**
+   * Heat or Auto on the upper oven's tile starts a plain bake at the target
+   * temperature (mode 1 = BAKE_NOOPTION, the same as the appliance reports for
+   * a bake started at the oven itself). Off stops it.
+   */
+  private async setUpperTargetState(value: CharacteristicValue): Promise<void> {
+    if (this.isHeatRequest(value)) {
+      this.infoLog(`Starting bake at ${this.lastTargetTempF}F from HomeKit`)
+      await this.writeCookMode(1, this.lastTargetTempF)
+      this.showAutoAsHeat(this.ovenThermostat, value)
+    } else {
+      this.infoLog('Turning the oven off from HomeKit')
+      await this.writeCookMode(0, 0)
+    }
+  }
+
+  /** The same for the lower oven's tile. */
+  private async setLowerTargetState(value: CharacteristicValue): Promise<void> {
+    if (this.isHeatRequest(value)) {
+      this.infoLog(`Starting a lower oven bake at ${this.lastLowerTargetTempF}F from HomeKit`)
+      await this.writeCookMode(1, this.lastLowerTargetTempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
+      this.showAutoAsHeat(this.lowerOvenThermostat, value)
+    } else {
+      this.infoLog('Turning the lower oven off from HomeKit')
+      await this.writeCookMode(0, 0, ERD_TYPES.LOWER_OVEN_COOK_MODE)
+    }
+  }
+
+  /** Heat, or the Auto that Siri sends for "turn on the oven" (#159). */
+  private isHeatRequest(value: CharacteristicValue): boolean {
+    const { HEAT, AUTO } = this.platform.Characteristic.TargetHeatingCoolingState
+    return value === HEAT || value === AUTO
+  }
+
+  /**
+   * After Siri starts the oven with Auto, tell the controllers it is on Heat.
+   * The Home app on an iPhone only offers Off and Heat, so it stayed on Off.
+   * Done a moment later: HAP keeps the written Auto until the write finishes.
+   */
+  private showAutoAsHeat(service: Service | undefined, value: CharacteristicValue): void {
+    const { TargetHeatingCoolingState } = this.platform.Characteristic
+    if (value !== TargetHeatingCoolingState.AUTO) {
+      return
+    }
+    setTimeout(() => service?.updateCharacteristic(TargetHeatingCoolingState, TargetHeatingCoolingState.HEAT), 500)
   }
 
   private async getLowerCavityTempC(): Promise<number | undefined> {

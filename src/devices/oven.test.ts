@@ -360,3 +360,101 @@ describe('cook mode writes', () => {
     expect(await oven.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)).toEqual({ mode: 1, tempF: 350 })
   })
 })
+
+/**
+ * Siri turns a Thermostat on with Auto, not Heat (#159). The oven tile allowed
+ * only Off and Heat, so HAP refused "turn on the oven" before the plugin saw
+ * it. Auto now starts a bake, and the tile is then shown as Heat.
+ */
+describe('starting the oven from Siri', () => {
+  const TargetHeatingCoolingState = { OFF: 0, HEAT: 1, COOL: 2, AUTO: 3 }
+
+  function ovenWithTiles() {
+    const writes: Array<{ erd: string, payload: string }> = []
+    const oven = Object.create(SmartHQOven.prototype)
+    oven.platform = {
+      Characteristic: { TargetHeatingCoolingState },
+    }
+    oven.infoLog = vi.fn()
+    oven.try_get_erd_value = async () => undefined
+    oven.writeErd = async (erd: string, payload: string) => {
+      writes.push({ erd, payload })
+    }
+    oven.pushCookModeSwitchStates = vi.fn()
+    oven.lastTargetTempF = 350
+    oven.lastLowerTargetTempF = 400
+    oven.ovenThermostat = {
+      updateCharacteristic: vi.fn(),
+    }
+    oven.lowerOvenThermostat = {
+      updateCharacteristic: vi.fn(),
+    }
+    return { oven, writes }
+  }
+
+  it('starts a bake on the upper oven for auto, and shows it as heat', async () => {
+    vi.useFakeTimers()
+    try {
+      const { oven, writes } = ovenWithTiles()
+
+      await oven.setUpperTargetState(TargetHeatingCoolingState.AUTO)
+      vi.advanceTimersByTime(500)
+
+      expect(writes).toEqual([
+        {
+          erd: ERD_TYPES.UPPER_OVEN_COOK_MODE,
+          payload: cookModePayload(1, 350),
+        },
+      ])
+      expect(oven.ovenThermostat.updateCharacteristic).toHaveBeenCalledWith(TargetHeatingCoolingState, TargetHeatingCoolingState.HEAT)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts a bake on the lower oven for auto, and never touches the upper one', async () => {
+    vi.useFakeTimers()
+    try {
+      const { oven, writes } = ovenWithTiles()
+
+      await oven.setLowerTargetState(TargetHeatingCoolingState.AUTO)
+      vi.advanceTimersByTime(500)
+
+      expect(writes).toEqual([
+        {
+          erd: ERD_TYPES.LOWER_OVEN_COOK_MODE,
+          payload: cookModePayload(1, 400),
+        },
+      ])
+      expect(oven.lowerOvenThermostat.updateCharacteristic).toHaveBeenCalledWith(TargetHeatingCoolingState, TargetHeatingCoolingState.HEAT)
+      expect(oven.ovenThermostat.updateCharacteristic).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves the tile alone for heat, and still turns the oven off for off', async () => {
+    vi.useFakeTimers()
+    try {
+      const { oven, writes } = ovenWithTiles()
+
+      await oven.setUpperTargetState(TargetHeatingCoolingState.HEAT)
+      await oven.setUpperTargetState(TargetHeatingCoolingState.OFF)
+      vi.advanceTimersByTime(500)
+
+      expect(writes).toEqual([
+        {
+          erd: ERD_TYPES.UPPER_OVEN_COOK_MODE,
+          payload: cookModePayload(1, 350),
+        },
+        {
+          erd: ERD_TYPES.UPPER_OVEN_COOK_MODE,
+          payload: cookModePayload(0, 0),
+        },
+      ])
+      expect(oven.ovenThermostat.updateCharacteristic).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
