@@ -58,6 +58,41 @@ export const WATER_HEATER_MODES = {
   VACATION: '04',
 } as const
 
+/**
+ * Hours left in the current mode, from 0x4028. Undefined for `FFFF` (no limit),
+ * for `0000` and for anything unreadable.
+ *
+ * `0000` is what SmartHQ answers just after a vacation starts, before the
+ * heater has published its countdown (#161). Read as "ends now", it made a
+ * heater turned back on at the panel look like a vacation that ran out, so the
+ * plugin put it straight back on vacation. The countdown that follows sets the
+ * real end, and in the last hour an earlier countdown has already set it.
+ */
+export function modeHoursRemaining(raw: string | undefined): number | undefined {
+  if (!raw || !/^[0-9a-f]{4}$/i.test(raw)) {
+    return undefined
+  }
+  const hours = Number.parseInt(raw, 16)
+  return hours === 0xFFFF || hours === 0
+    ? undefined
+    : hours
+}
+
+/**
+ * Whether a heater HomeKit turned off left vacation because its timer ran out,
+ * rather than because someone turned it back on at the panel or in the app.
+ * The countdown is only published hourly, so two hours of slack (#161).
+ */
+export function vacationRanOut(vacationEndsAt: number | undefined, now: number): boolean {
+  return vacationEndsAt !== undefined && now >= vacationEndsAt - 2 * 60 * 60 * 1000
+}
+
+/**
+ * How long a vacation HomeKit starts lasts: a fortnight, the appliance's own
+ * default. The renewal below takes over when it runs out (#161).
+ */
+export const VACATION_HOURS = 14 * 24
+
 export class SmartHQWaterHeater extends deviceBase {
   // Matter support override flag
   private useMatterOverride: boolean = false
@@ -196,7 +231,15 @@ export class SmartHQWaterHeater extends deviceBase {
           const mode = value === this.platform.Characteristic.TargetHeatingCoolingState.OFF
             ? WATER_HEATER_MODES.VACATION
             : WATER_HEATER_MODES.NORMAL
-          await this.writeErd(ERD_TYPES.WATER_HEATER_MODE, mode)
+          if (mode === WATER_HEATER_MODES.VACATION) {
+            await this.startVacation()
+          } else {
+            await this.writeErd(ERD_TYPES.WATER_HEATER_MODE, mode)
+          }
+          // Remembered so a vacation that runs out can be renewed (#161)
+          this.accessory!.context.WaterHeater = mode === WATER_HEATER_MODES.VACATION
+            ? { keepOff: true, vacationEndsAt: Date.now() + VACATION_HOURS * 60 * 60 * 1000 }
+            : { keepOff: false }
           this.debugLog(`Water Heater set to: ${mode === WATER_HEATER_MODES.VACATION
             ? 'vacation'
             : 'normal'}`)
@@ -299,6 +342,16 @@ export class SmartHQWaterHeater extends deviceBase {
     void this.applyLiveUpdate(erd)
   }
 
+  /**
+   * Puts the heater on vacation the way the SmartHQ app does: the mode, then
+   * how many hours it lasts. Sent without the hours, the heater took the
+   * vacation as already over and ended it at its next hourly check (#161).
+   */
+  private async startVacation(): Promise<void> {
+    await this.writeErd(ERD_TYPES.WATER_HEATER_MODE, WATER_HEATER_MODES.VACATION)
+    await this.writeErd(ERD_TYPES.WATER_HEATER_MODE_HOURS_REMAINING, VACATION_HOURS.toString(16).padStart(4, '0'))
+  }
+
   private async applyLiveUpdate(erd: string): Promise<void> {
     try {
       if (erd === ERD_TYPES.WATER_HEATER_CURRENT_TEMPERATURE) {
@@ -309,8 +362,28 @@ export class SmartHQWaterHeater extends deviceBase {
         }
       }
 
+      const keep = this.accessory!.context.WaterHeater
+      if (erd === ERD_TYPES.WATER_HEATER_MODE_HOURS_REMAINING && keep?.keepOff) {
+        const hours = modeHoursRemaining(await this.readErd(ERD_TYPES.WATER_HEATER_MODE_HOURS_REMAINING))
+        if (hours !== undefined && await this.readErd(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION) {
+          keep.vacationEndsAt = Date.now() + hours * 60 * 60 * 1000
+        }
+      }
+
       if (erd === ERD_TYPES.WATER_HEATER_MODE) {
         const onVacation = await this.readErd(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION
+        if (!onVacation && keep?.keepOff) {
+          if (vacationRanOut(keep.vacationEndsAt, Date.now())) {
+            // HomeKit still has it off, so a vacation that ran out is renewed
+            // rather than the heater quietly coming back on (#161)
+            await this.infoLog('Water Heater vacation ran out while HomeKit has it off, so it is going back on vacation')
+            await this.startVacation()
+            keep.vacationEndsAt = Date.now() + VACATION_HOURS * 60 * 60 * 1000
+            return
+          }
+          // Turned back on at the panel or in the SmartHQ app, so that wins
+          keep.keepOff = false
+        }
         const state = onVacation
           ? this.platform.Characteristic.TargetHeatingCoolingState.OFF
           : this.platform.Characteristic.TargetHeatingCoolingState.HEAT

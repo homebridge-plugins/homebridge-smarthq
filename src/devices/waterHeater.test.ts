@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { celsiusToWaterHeaterTenths, WATER_HEATER_MODES, waterHeaterTenthsToCelsius } from './waterHeater.js'
+import { celsiusToWaterHeaterTenths, modeHoursRemaining, SmartHQWaterHeater, vacationRanOut, WATER_HEATER_MODES, waterHeaterTenthsToCelsius } from './waterHeater.js'
 
 /**
  * #117: the water heater was a placeholder. Every reading returned a literal
@@ -80,5 +80,249 @@ describe('water heater modes', () => {
 
   it('keeps the two distinct', () => {
     expect(WATER_HEATER_MODES.NORMAL).not.toBe(WATER_HEATER_MODES.VACATION)
+  })
+})
+
+/**
+ * #161: HomeKit's off puts the heater on vacation, and a vacation ends by
+ * itself (14 days by default), so the heater came back on with nobody asking.
+ * A vacation that runs out while HomeKit still has it off is now renewed; one
+ * ended early at the panel or in the app is left alone.
+ */
+describe('water heater kept off', () => {
+  const states = { OFF: 0, HEAT: 1, COOL: 2, AUTO: 3 }
+  const targetState = { ...states }
+  const currentState = { ...states }
+  const Characteristic = new Proxy({}, {
+    get: (_target, prop) => prop === 'TargetHeatingCoolingState'
+      ? targetState
+      : prop === 'CurrentHeatingCoolingState'
+        ? currentState
+        : prop,
+  }) as any
+
+  function makeService() {
+    const values = new Map<unknown, unknown>()
+    const handlers = new Map<unknown, { get?: () => unknown, set?: (value: unknown) => unknown }>()
+    const characteristic = (key: unknown) => ({
+      setProps() {
+        return this
+      },
+      onGet(handler: () => unknown) {
+        handlers.set(key, {
+          ...handlers.get(key),
+          get: handler,
+        })
+        return this
+      },
+      onSet(handler: (value: unknown) => unknown) {
+        handlers.set(key, {
+          ...handlers.get(key),
+          set: handler,
+        })
+        return this
+      },
+      updateValue(next: unknown) {
+        values.set(key, next)
+        return this
+      },
+    })
+    return {
+      values,
+      handlers,
+      getCharacteristic: (key: unknown) => characteristic(key),
+      setCharacteristic(key: unknown, value: unknown) {
+        values.set(key, value)
+        return this
+      },
+      updateCharacteristic(key: unknown, value: unknown) {
+        values.set(key, value)
+        return this
+      },
+      setPrimaryService: vi.fn(),
+      testCharacteristic: () => false,
+      addOptionalCharacteristic: (key: unknown) => characteristic(key),
+    }
+  }
+
+  function build() {
+    const services = new Map<string, ReturnType<typeof makeService>>()
+    services.set('AccessoryInformation', makeService())
+    const accessory = {
+      UUID: 'heater-uuid',
+      displayName: 'Water Heater',
+      context: {
+        device: { features: [] },
+      } as any,
+      getService: (name: string) => services.get(name),
+      addService(_type: unknown, name: string) {
+        const service = makeService()
+        services.set(name, service)
+        return service
+      },
+      removeService: vi.fn(),
+    }
+    const device = { applianceId: 'W1' } as any
+    const platform = {
+      api: {
+        hap: { Characteristic, Service: Characteristic },
+      },
+      log: Object.assign(vi.fn(), {
+        warn: vi.fn(),
+        error: vi.fn(),
+        info: vi.fn(),
+        debug: vi.fn(),
+        success: vi.fn(),
+      }),
+      config: {
+        devices: [device],
+      },
+      Characteristic,
+      Service: Characteristic,
+    } as any
+    const heater = new SmartHQWaterHeater(platform, accessory as any, device)
+    const erds: Record<string, string | undefined> = {}
+    vi.spyOn(heater, 'readErd').mockImplementation(async erd => erds[erd])
+    const writeErd = vi.spyOn(heater, 'writeErd').mockImplementation(async (erd, value) => {
+      erds[erd] = value as string
+    })
+    const live = (erd: string) => (heater as any).applyLiveUpdate(erd) as Promise<void>
+    const setTarget = (value: number) => services.get('Water Heater')!.handlers.get(targetState)!.set!(value)
+    return {
+      services,
+      erds,
+      writeErd,
+      live,
+      accessory,
+      setTarget,
+    }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function expectVacationStarted(t: ReturnType<typeof build>) {
+    // the mode, then how long it lasts: 0x0150 = 336 hours, a fortnight
+    expect(t.writeErd.mock.calls.slice(-2)).toEqual([
+      ['0x4020', '04'],
+      ['0x4028', '0150'],
+    ])
+  }
+
+  async function turnOff(t: ReturnType<typeof build>) {
+    vi.useFakeTimers({
+      now: new Date('2026-12-12T22:55:43Z'),
+    })
+    await t.setTarget(states.OFF)
+    expectVacationStarted(t)
+    // the appliance then publishes its countdown: 312 hours = 13 days (#117)
+    t.erds['0x4028'] = '0138'
+    await t.live('0x4028')
+  }
+
+  it('sends how long the vacation lasts, as the SmartHQ app does', async () => {
+    // the owner's #161 logs: the app sent 0x4020 = 04 then 0x4028 = 0060. The
+    // plugin sent the mode alone, the countdown read 0000, and the heater ended
+    // the vacation at its next hourly check
+    const t = build()
+    await turnOff(t)
+    expect(t.writeErd).toHaveBeenCalledTimes(2)
+  })
+
+  it('renews the vacation when it runs out while HomeKit has the heater off', async () => {
+    const t = build()
+    await turnOff(t)
+    vi.setSystemTime(new Date('2026-12-25T22:30:00Z'))
+    t.erds['0x4020'] = '01'
+    await t.live('0x4020')
+    expectVacationStarted(t)
+    expect(t.writeErd).toHaveBeenCalledTimes(4)
+    // HomeKit is not told the heater came on
+    expect(t.services.get('Water Heater')!.values.get(targetState)).toBeUndefined()
+  })
+
+  it('renews on time even when the heater never publishes its countdown', async () => {
+    // the owner's #161 log: 0x4020 = 04 was pushed, but no 0x4028 followed
+    const t = build()
+    vi.useFakeTimers({
+      now: new Date('2026-12-12T23:41:03Z'),
+    })
+    await t.setTarget(states.OFF)
+    await t.live('0x4020')
+    vi.setSystemTime(new Date('2026-12-26T22:00:00Z'))
+    t.erds['0x4020'] = '01'
+    await t.live('0x4020')
+    expectVacationStarted(t)
+    expect(t.writeErd).toHaveBeenCalledTimes(4)
+  })
+
+  it('waits for the countdown when SmartHQ answers 0000 just after the vacation starts', async () => {
+    // the owner's beta.10 log (#161): the countdown read 0000 two seconds after
+    // 0x4020 = 04. Taken as "ends now", turning the heater on at the panel was
+    // undone straight away.
+    const t = build()
+    vi.useFakeTimers({
+      now: new Date('2026-12-13T15:26:01Z'),
+    })
+    await t.setTarget(states.OFF)
+    t.erds['0x4028'] = '0000'
+    await t.live('0x4028')
+    await t.live('0x4020')
+
+    // turned back on at the panel a day later: that wins
+    vi.setSystemTime(new Date('2026-12-14T15:00:00Z'))
+    t.erds['0x4020'] = '01'
+    await t.live('0x4020')
+    expect(t.writeErd).toHaveBeenCalledTimes(2)
+    expect(t.accessory.context.WaterHeater.keepOff).toBe(false)
+  })
+
+  it('renews when the countdown arrives after a 0000 answer', async () => {
+    const t = build()
+    vi.useFakeTimers({
+      now: new Date('2026-12-13T15:26:01Z'),
+    })
+    await t.setTarget(states.OFF)
+    t.erds['0x4028'] = '0000'
+    await t.live('0x4020')
+    // the heater publishes its countdown within the hour
+    vi.setSystemTime(new Date('2026-12-13T16:00:00Z'))
+    t.erds['0x4028'] = '014F' // 335 hours
+    await t.live('0x4028')
+    vi.setSystemTime(new Date('2026-12-27T14:30:00Z'))
+    t.erds['0x4020'] = '01'
+    await t.live('0x4020')
+    expectVacationStarted(t)
+    expect(t.writeErd).toHaveBeenCalledTimes(4)
+  })
+
+  it('leaves the heater on when someone ends the vacation early', async () => {
+    const t = build()
+    await turnOff(t)
+    vi.setSystemTime(new Date('2026-12-15T10:00:00Z'))
+    t.erds['0x4020'] = '01'
+    await t.live('0x4020')
+    expect(t.writeErd).toHaveBeenCalledTimes(2)
+    expect(t.accessory.context.WaterHeater.keepOff).toBe(false)
+  })
+
+  it('does nothing once HomeKit has turned the heater back on', async () => {
+    const t = build()
+    await turnOff(t)
+    await t.setTarget(states.HEAT)
+    vi.setSystemTime(new Date('2026-12-25T22:30:00Z'))
+    t.erds['0x4020'] = '01'
+    await t.live('0x4020')
+    expect(t.writeErd).toHaveBeenLastCalledWith('0x4020', '01')
+    expect(t.writeErd).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads the countdown, with FFFF as no limit and 0000 as not known yet', () => {
+    expect(modeHoursRemaining('0138')).toBe(312)
+    expect(modeHoursRemaining('FFFF')).toBeUndefined()
+    expect(modeHoursRemaining('0000')).toBeUndefined()
+    expect(modeHoursRemaining(undefined)).toBeUndefined()
+    expect(vacationRanOut(undefined, Date.now())).toBe(false)
   })
 })

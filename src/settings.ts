@@ -194,6 +194,11 @@ export interface SmartHqContext {
   ClothesDryer?: {
     On?: any
   }
+  // HomeKit turned the water heater off (vacation), and when that vacation ends
+  WaterHeater?: {
+    keepOff?: boolean
+    vacationEndsAt?: number
+  }
 }
 
 export interface SmartHqERDResponse {
@@ -249,6 +254,12 @@ export const ERD_TYPES = {
    * to Normal, `04` while set to Vacation.
    */
   WATER_HEATER_MODE: '0x4020' as const,
+  /**
+   * Hours left in the water heater's current mode, as two bytes (`FFFF` = no
+   * limit). A GE50S10BLM01 published `0138` (312 hours) just after going on
+   * its 14 day vacation (#117), and gehome names it WH_HEATER_MODE_HOURS_REMAINING.
+   */
+  WATER_HEATER_MODE_HOURS_REMAINING: '0x4028' as const,
 
   WIFI_MODULE_UPDATING: '0x0099' as const,
   WIFI_MODULE_SW_VERSION: '0x0100' as const,
