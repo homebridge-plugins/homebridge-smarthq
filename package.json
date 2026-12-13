@@ -55,6 +55,7 @@
     "axios-cookiejar-support": "^7.0.0",
     "cheerio": "^1.2.0",
     "ge-smarthq": "^1.2.3",
+    "http-cookie-agent": "8.0.0",
     "lodash": "^4.18.1",
     "openid-client": "^5.7.1",
     "rxjs": "^7.8.2",
