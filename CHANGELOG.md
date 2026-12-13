@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file. This projec
 - feat(oven): add an option to show the front panel temperature instead of the cavity sensor (#160)
 - fix(water-heater): renew a vacation that runs out while homekit has the heater off (#161)
 - fix(deps): pin http-cookie-agent to 8.0.0, as 8.0.1 stops the plugin loading (#162)
+- chore(deps): dependency updates
 
 ## v0.10.1 (2026-11-19)
 
