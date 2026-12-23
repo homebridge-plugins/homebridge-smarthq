@@ -44,15 +44,18 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
 - Hoods
 - Clothes washers, clothes dryers and combination washer dryers
 - Water filters
-- Water softeners
 - Water heaters
-- Advantium ovens
-- Microwaves
 - Coffee and espresso makers
 - Dehumidifiers
-- Beverage centers
 - Smokers
 - Induction cooktops
+
+These are recognised, but do not work yet. Tiles appear, but they show fixed values and do not control the appliance:
+
+- Advantium ovens
+- Beverage centers
+- Microwaves
+- Water softeners
 
 ### Features
 
@@ -85,7 +88,7 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
   | Water heater | tank below set point, vacation mode | 3 / - / 550 |
   | Smoker | cooking | 2 / 30 / 800 |
   | Water filter, softener, beverage centre (always on) | fixed average | 2, 3, 35 |
-  | Coffee maker, microwave, Advantium | fixed standby, until their state is read | 1, 2, 3 |
+  | Coffee maker, microwave, Advantium | fixed standby (their use while running is not counted) | 1, 2, 3 |
 
   The plugin's settings page has an **Energy** tab:
   - **Overview:** what each appliance is drawing now, today's and this month's kWh, an estimated cost (set your rate per kWh in Advanced Settings or on the Devices tab), a 14-day chart and a log of finished cycles.

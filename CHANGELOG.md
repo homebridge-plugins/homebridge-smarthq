@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Changed
 
 - chore(deps): dependency updates
+- docs: say which four appliance types do not work yet
 
 ## v0.11.0 (2026-12-13)
 
