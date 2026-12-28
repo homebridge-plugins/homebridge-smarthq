@@ -386,9 +386,9 @@ export class SmartHQOven extends deviceBase {
     // some ranges (e.g. the JS760SP6SS) have no remote light control at all,
     // the GE app hides it too, and a tile here could never work (#8)
     ;(async () => {
-      const lightSupported = await this.has_erd_code(ERD_TYPES.UPPER_OVEN_LIGHT)
+      const staleLight = this.accessory!.getService('Oven Light')
+      const lightSupported = await this.has_erd_code(ERD_TYPES.UPPER_OVEN_LIGHT) ?? !!staleLight
       if (!lightSupported) {
-        const staleLight = this.accessory!.getService('Oven Light')
         if (staleLight) {
           this.accessory!.removeService(staleLight)
           this.infoLog('This oven does not report its light over the SmartHQ api, so the Oven Light tile has been removed')
@@ -569,9 +569,9 @@ export class SmartHQOven extends deviceBase {
     // this value — on models that don't, the tile sat on "closed" forever and
     // read as "remote disabled" when nothing of the sort was known (#8)
     ;(async () => {
-      const remoteEnabledSupported = await this.has_erd_code(ERD_TYPES.UPPER_OVEN_REMOTE_ENABLED)
+      const staleRemoteEnabled = this.accessory!.getService('Remote Enabled')
+      const remoteEnabledSupported = await this.has_erd_code(ERD_TYPES.UPPER_OVEN_REMOTE_ENABLED) ?? !!staleRemoteEnabled
       if (!remoteEnabledSupported) {
-        const staleRemoteEnabled = this.accessory!.getService('Remote Enabled')
         if (staleRemoteEnabled) {
           this.accessory!.removeService(staleRemoteEnabled)
           this.infoLog('This oven does not report its remote enable state over the SmartHQ api, so the Remote Enabled tile has been removed')
@@ -665,23 +665,41 @@ export class SmartHQOven extends deviceBase {
   }
 
   private async initializeLowerCavity(): Promise<void> {
-    const lowerRawTemperature = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE)
+    // A read that failed says nothing about the oven, so then the tiles of the
+    // last run decide
+    let readFailed = false
+    const read = async (erd: string) => {
+      try {
+        return await this.readErdOrFail(erd)
+      } catch {
+        readFailed = true
+        return undefined
+      }
+    }
+
+    const lowerRawTemperature = await read(ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE)
+    // Whether the lower cavity reports its temperature, undefined when not known
+    const reportsTemperature = readFailed
+      ? undefined
+      : lowerRawTemperature !== undefined
 
     // The appliance's own description of its cavities, which catches a real
     // second cavity that does not answer for its temperature (#116)
-    const ovenConfiguration = await this.try_get_erd_value(ERD_TYPES.OVEN_CONFIGURATION)
+    const ovenConfiguration = await read(ERD_TYPES.OVEN_CONFIGURATION)
     this.debugLog(`Oven configuration ERD ${ERD_TYPES.OVEN_CONFIGURATION}: ${ovenConfiguration ?? 'not reported'}`)
 
+    const lowerTiles = [
+      'Lower Oven Light',
+      'Lower Oven Temperature',
+      'Lower Probe Temperature',
+      'Lower Cook Time',
+    ]
     const isDoubleOven = hasLowerOvenCavity(lowerRawTemperature, ovenConfiguration)
+      || (readFailed && lowerTiles.some(name => this.accessory!.getService(name)))
 
     if (!isDoubleOven) {
       // Drop any lower-cavity tiles left behind by a cached accessory
-      ;[
-        'Lower Oven Light',
-        'Lower Oven Temperature',
-        'Lower Probe Temperature',
-        'Lower Cook Time',
-      ].forEach((name) => {
+      lowerTiles.forEach((name) => {
         const stale = this.accessory!.getService(name)
         if (stale) {
           this.accessory!.removeService(stale)
@@ -695,7 +713,7 @@ export class SmartHQOven extends deviceBase {
     await this.logLowerCavityCookCapability()
 
     // Lower Oven Light — same on/off shape as the upper light
-    if (await this.has_erd_code(ERD_TYPES.LOWER_OVEN_LIGHT)) {
+    if (await this.has_erd_code(ERD_TYPES.LOWER_OVEN_LIGHT) ?? !!this.accessory!.getService('Lower Oven Light')) {
       const lowerOvenLight = this.accessory!.getService('Lower Oven Light')
         ?? this.accessory!.addService(this.platform.Service.Lightbulb, 'Lower Oven Light', 'LowerOvenLight')
       this.lowerOvenLight = lowerOvenLight
@@ -714,10 +732,10 @@ export class SmartHQOven extends deviceBase {
     // Lower Oven Temperature — a read-only sensor rather than a thermostat,
     // since cook control is not confirmed for the lower cavity. Only shown when
     // the cavity reports a real temperature (#116)
-    await this.syncLowerTempSensor(lowerRawTemperature)
+    await this.syncLowerTempSensor(reportsTemperature)
 
     // Lower Oven cook control — only when the cavity answers for its cook mode
-    await this.syncLowerCookControl(lowerRawTemperature)
+    await this.syncLowerCookControl(reportsTemperature)
 
     // Lower Probe Temperature — only while a probe is actually fitted
     await this.syncLowerProbeSensor()
@@ -795,16 +813,24 @@ export class SmartHQOven extends deviceBase {
    *
    * Nothing appears if the cavity does not answer for its cook mode, since
    * there would be nothing to write to.
-   * @param lowerRawTemperature - the cavity's raw thermistor reading, if any
+   *
+   * When a read failed, the shape of the last run stays. Without one there is
+   * nothing to go by, so nothing is added.
+   * @param reportsTemperature - whether the cavity reports a real temperature, undefined when not known
    */
-  private async syncLowerCookControl(lowerRawTemperature?: string): Promise<void> {
-    const cookMode = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-    if (cookMode === undefined) {
+  private async syncLowerCookControl(reportsTemperature: boolean | undefined): Promise<void> {
+    const hadThermostat = !!this.accessory!.getService('Lower Oven')
+    const hadBakeSwitch = !!this.accessory!.getService('Lower Oven Bake')
+    const hadControl = hadThermostat || hadBakeSwitch
+    if (!(await this.has_erd_code(ERD_TYPES.LOWER_OVEN_COOK_MODE) ?? hadControl)) {
       this.debugLog('The lower cavity does not report a cook mode, so it gets no cook control')
       return
     }
 
-    const canShowTemperature = lowerRawTemperature !== undefined
+    const canShowTemperature = reportsTemperature ?? hadThermostat
+    if (reportsTemperature === undefined && !hadControl) {
+      return
+    }
 
     // Only one of the two shapes at a time - drop the other if a cached
     // accessory carries it, or the oven ends up with both
@@ -968,15 +994,20 @@ export class SmartHQOven extends deviceBase {
   /**
    * Whether a probe is plugged into the lower cavity. Ovens that report a
    * probe temperature without a probe-present flag are treated as fitted, so
-   * a working probe is not hidden by a missing flag (#46).
+   * a working probe is not hidden by a missing flag (#46). Undefined when it
+   * could not be read.
    */
-  private async isLowerProbeFitted(): Promise<boolean> {
-    const present = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_PROBE_PRESENT)
-    if (present !== undefined) {
-      return Number.parseInt(present, 16) === 1
+  private async isLowerProbeFitted(): Promise<boolean | undefined> {
+    try {
+      const present = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_PROBE_PRESENT)
+      if (present !== undefined) {
+        return Number.parseInt(present, 16) === 1
+      }
+      const temp = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP)
+      return temp !== undefined && Number.parseInt(temp, 16) > 0
+    } catch {
+      return undefined
     }
-    const temp = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP)
-    return temp !== undefined && Number.parseInt(temp, 16) > 0
   }
 
   /**
@@ -992,8 +1023,9 @@ export class SmartHQOven extends deviceBase {
    * sit there stating a confident, permanent lie. Mirrors the probe sensor:
    * safe to call repeatedly, so the tile appears if the cavity starts reporting.
    */
-  private async syncLowerTempSensor(lowerRawTemperature?: string): Promise<void> {
-    if (lowerRawTemperature !== undefined) {
+  private async syncLowerTempSensor(reportsTemperature: boolean | undefined): Promise<void> {
+    const staleTemp = this.accessory!.getService('Lower Oven Temperature')
+    if (reportsTemperature ?? staleTemp) {
       const lowerOvenTempSensor = this.accessory!.getService('Lower Oven Temperature')
         ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, 'Lower Oven Temperature', 'LowerOvenTemp')
       this.lowerOvenTempSensor = lowerOvenTempSensor
@@ -1013,7 +1045,9 @@ export class SmartHQOven extends deviceBase {
       return
     }
 
-    const staleTemp = this.accessory!.getService('Lower Oven Temperature')
+    if (reportsTemperature === undefined) {
+      return
+    }
     if (staleTemp) {
       this.accessory!.removeService(staleTemp)
     }
@@ -1038,7 +1072,9 @@ export class SmartHQOven extends deviceBase {
   }
 
   private async syncLowerProbeSensor(): Promise<void> {
-    if (await this.isLowerProbeFitted()) {
+    const staleProbe = this.accessory!.getService('Lower Probe Temperature')
+    const fitted = await this.isLowerProbeFitted()
+    if (fitted ?? staleProbe) {
       const lowerProbeTempSensor = this.accessory!.getService('Lower Probe Temperature')
         ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, 'Lower Probe Temperature', 'LowerProbeTemp')
       this.lowerProbeTempSensor = lowerProbeTempSensor
@@ -1056,7 +1092,9 @@ export class SmartHQOven extends deviceBase {
         })
       return
     }
-    const staleProbe = this.accessory!.getService('Lower Probe Temperature')
+    if (fitted === undefined) {
+      return
+    }
     if (staleProbe) {
       this.accessory!.removeService(staleProbe)
     }
@@ -1268,11 +1306,15 @@ export class SmartHQOven extends deviceBase {
 
   /**
    * Whether a temperature probe is physically plugged in right now — not
-   * merely whether the oven supports one.
+   * merely whether the oven supports one. Undefined when it could not be read.
    */
-  private async isProbeFitted(): Promise<boolean> {
-    const r = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_PROBE_PRESENT)
-    return !!r && Number.parseInt(r, 16) === 1
+  private async isProbeFitted(): Promise<boolean | undefined> {
+    try {
+      const r = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_PROBE_PRESENT)
+      return !!r && Number.parseInt(r, 16) === 1
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -1281,7 +1323,9 @@ export class SmartHQOven extends deviceBase {
    * change, so plugging the probe in shows the sensor without a restart.
    */
   private async syncProbeSensor(): Promise<void> {
-    if (await this.isProbeFitted()) {
+    const staleProbe = this.accessory!.getService('Probe Temperature')
+    const fitted = await this.isProbeFitted()
+    if (fitted ?? staleProbe) {
       const probeTempSensor = this.accessory!.getService('Probe Temperature') ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, 'Probe Temperature', 'ProbeTemp')
       this.probeTempSensor = probeTempSensor
       this.probeRemovalLogged = false
@@ -1298,7 +1342,9 @@ export class SmartHQOven extends deviceBase {
         })
       return
     }
-    const staleProbe = this.accessory!.getService('Probe Temperature')
+    if (fitted === undefined) {
+      return
+    }
     if (staleProbe) {
       this.accessory!.removeService(staleProbe)
     }
@@ -1330,11 +1376,11 @@ export class SmartHQOven extends deviceBase {
    * the direct read still gain the tile the first time they push.
    */
   private async syncCooktopSensor(): Promise<void> {
-    const r = await this.try_get_erd_value(ERD_TYPES.COOKTOP_STATUS)
-    if (r === undefined) {
+    const existing = this.accessory!.getService('Cooktop')
+    if (!existing && !await this.has_erd_code(ERD_TYPES.COOKTOP_STATUS)) {
       return
     }
-    const cooktopSensor = this.accessory!.getService('Cooktop') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Cooktop', 'Cooktop')
+    const cooktopSensor = existing ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Cooktop', 'Cooktop')
     this.cooktopSensor = cooktopSensor
     this.setServiceName(cooktopSensor, 'Cooktop')
     cooktopSensor

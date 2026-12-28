@@ -477,14 +477,18 @@ export abstract class deviceBase {
   }
 
   /**
-   * Check if an ERD code is supported by this appliance
+   * Check if an ERD code is supported by this appliance. Undefined when that is
+   * not known, as the read failed.
+   *
+   * ⚠️ Never remove a tile for undefined: HomeKit then drops it from its room,
+   * scenes and automations, also when it comes back at the next restart.
    */
-  async has_erd_code(erd: string): Promise<boolean> {
+  async has_erd_code(erd: string): Promise<boolean | undefined> {
     try {
-      const value = await this.readErd(erd)
+      const value = await this.readErdOrFail(erd)
       return value !== undefined
     } catch {
-      return false
+      return undefined
     }
   }
 
