@@ -41,6 +41,7 @@ function makeDevice() {
   device.optionalErds = new Set<string>()
   device.platform = {
     getLiveErd: () => undefined,
+    getLastErd: () => undefined,
   }
   device.hap = {
     HapStatusError: class extends Error {

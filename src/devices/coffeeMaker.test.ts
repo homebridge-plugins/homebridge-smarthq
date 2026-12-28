@@ -128,6 +128,7 @@ describe('coffee brewer accessory', () => {
     const brewer = new SmartHQCoffeeMaker(platform, accessory as any, device)
     const erds: Record<string, string | undefined> = {}
     vi.spyOn(brewer, 'readErd').mockImplementation(async erd => erds[erd])
+    vi.spyOn(brewer, 'readErdOrFail').mockImplementation(async erd => erds[erd])
     const writeErd = vi.spyOn(brewer, 'writeErd').mockResolvedValue(undefined)
     return {
       brewer,

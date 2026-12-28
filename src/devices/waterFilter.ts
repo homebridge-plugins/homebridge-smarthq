@@ -205,33 +205,23 @@ export class SmartHQWaterFilter extends deviceBase {
    * remaining life percentage.
    */
   private async getFilterLifePercent(): Promise<number | null> {
-    try {
-      const r = await this.readErd(ERD_TYPES.WATER_FILTER_LIFE_REMAINING)
-      if (!r) {
-        return null
-      }
-      const pct = Number.parseInt(r.slice(0, 8), 16)
-      if (Number.isNaN(pct)) {
-        return null
-      }
-      return Math.max(0, Math.min(100, pct))
-    } catch (error: any) {
-      this.warnLog?.(`Water Filter Life error: ${error?.message ?? error}`)
+    const r = await this.readErdOrFail(ERD_TYPES.WATER_FILTER_LIFE_REMAINING)
+    if (!r) {
       return null
     }
+    const pct = Number.parseInt(r.slice(0, 8), 16)
+    if (Number.isNaN(pct)) {
+      return null
+    }
+    return Math.max(0, Math.min(100, pct))
   }
 
   /**
    * gehome ErdWaterFilterFlowRate: raw value / 100 = gallons per minute.
    */
   private async isWaterFlowing(): Promise<boolean> {
-    try {
-      const r = await this.readErd(ERD_TYPES.WATER_FILTER_FLOW_RATE)
-      return !!r && Number.parseInt(r, 16) > 0
-    } catch (error: any) {
-      this.warnLog?.(`Water Flow rate error: ${error?.message ?? error}`)
-      return false
-    }
+    const r = await this.readErdOrFail(ERD_TYPES.WATER_FILTER_FLOW_RATE)
+    return !!r && Number.parseInt(r, 16) > 0
   }
 
   /**
@@ -239,16 +229,11 @@ export class SmartHQWaterFilter extends deviceBase {
    * Flow alert (0x1169): any of the low three bits set means a flow alert.
    */
   private async isLeakDetected(): Promise<boolean> {
-    try {
-      const leak = await this.readErd(ERD_TYPES.WATER_FILTER_LEAK_VALIDITY)
-      if (leak && Number.parseInt(leak, 16) === 1) {
-        return true
-      }
-      const alert = await this.readErd(ERD_TYPES.WATER_FILTER_FLOW_ALERT)
-      return !!alert && (Number.parseInt(alert, 16) & 0b111) !== 0
-    } catch (error: any) {
-      this.warnLog?.(`Water Leak error: ${error?.message ?? error}`)
-      return false
+    const leak = await this.readErdOrFail(ERD_TYPES.WATER_FILTER_LEAK_VALIDITY)
+    if (leak && Number.parseInt(leak, 16) === 1) {
+      return true
     }
+    const alert = await this.readErdOrFail(ERD_TYPES.WATER_FILTER_FLOW_ALERT)
+    return !!alert && (Number.parseInt(alert, 16) & 0b111) !== 0
   }
 }

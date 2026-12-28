@@ -184,7 +184,7 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
    * states count as running - standby (1) and cycle complete (4) do not (#60).
    */
   private async isMachineRunning(): Promise<boolean> {
-    return isLaundryRunningState(await this.readErd(ERD_TYPES.LAUNDRY_MACHINE_STATE))
+    return isLaundryRunningState(await this.readErdOrFail(ERD_TYPES.LAUNDRY_MACHINE_STATE))
   }
 
   /**
@@ -252,7 +252,7 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
           return 0 // Machine is idle, no time remaining
         }
 
-        const r = await this.readErd(ERD_TYPES.LAUNDRY_TIME_REMAINING)
+        const r = await this.readErdOrFail(ERD_TYPES.LAUNDRY_TIME_REMAINING)
         if (!r) {
           return 0
         }
@@ -271,7 +271,7 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
     doorLock
       .getCharacteristic(this.platform.Characteristic.LockCurrentState)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.LAUNDRY_DOOR_LOCK)
+        const r = await this.readErdOrFail(ERD_TYPES.LAUNDRY_DOOR_LOCK)
         // 0=unlocked, 1=locked
         return r && Number.parseInt(r) === 1
           ? this.platform.Characteristic.LockCurrentState.SECURED
@@ -281,7 +281,7 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
     doorLock
       .getCharacteristic(this.platform.Characteristic.LockTargetState)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.LAUNDRY_DOOR_LOCK)
+        const r = await this.readErdOrFail(ERD_TYPES.LAUNDRY_DOOR_LOCK)
         return r && Number.parseInt(r) === 1
           ? this.platform.Characteristic.LockTargetState.SECURED
           : this.platform.Characteristic.LockTargetState.UNSECURED
@@ -293,7 +293,7 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
     doorSensor
       .getCharacteristic(this.platform.Characteristic.ContactSensorState)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.LAUNDRY_DOOR)
+        const r = await this.readErdOrFail(ERD_TYPES.LAUNDRY_DOOR)
         // gehome ErdLaundryDoorStatus: 0=open, 1=closed, 255=unknown
         return r && Number.parseInt(r, 16) === 0
           ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED

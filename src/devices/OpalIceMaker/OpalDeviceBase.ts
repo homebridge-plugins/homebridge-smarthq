@@ -16,6 +16,15 @@ export class OpalDeviceBase extends deviceBase {
     this.hkcControllerNotificationsSecret = this.platform.config.options?.homekitControllerNotificationsSecret
   }
 
+  /**
+   * For a tile which shows what the monitoring found last. That is only right
+   * while the ice maker can be read, so otherwise this throws No Response.
+   */
+  protected async whileReadable<T>(erd: string, shown: () => T): Promise<T> {
+    await this.readErdOrFail(erd)
+    return shown()
+  }
+
   async sendHomeKitControllerNotification(hkcNotificationPath: string): Promise<void> {
     if (this.hkcControllerNotificationsSecret) {
       try {

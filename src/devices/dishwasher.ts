@@ -225,7 +225,7 @@ export class SmartHQDishWasher extends deviceBase {
     doorSensor
       .getCharacteristic(this.platform.Characteristic.ContactSensorState)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.DISHWASHER_DOOR_STATUS)
+        const r = await this.readErdOrFail(ERD_TYPES.DISHWASHER_DOOR_STATUS)
         return isDishwasherDoorOpen(r)
           ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED
           : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
@@ -237,13 +237,13 @@ export class SmartHQDishWasher extends deviceBase {
    * actively running (5) - per gehome's ErdOperatingMode
    */
   private async isCycleEngaged(): Promise<boolean> {
-    const r = await this.try_get_erd_value(ERD_TYPES.DISHWASHER_OPERATING_MODE)
+    const r = await this.readErdOrFail(ERD_TYPES.DISHWASHER_OPERATING_MODE)
     return !!r && [3, 4, 5].includes(Number.parseInt(r, 16))
   }
 
   /** Whether a cycle is actively running right now (operating mode 5) */
   private async isCycleRunning(): Promise<boolean> {
-    const r = await this.try_get_erd_value(ERD_TYPES.DISHWASHER_OPERATING_MODE)
+    const r = await this.readErdOrFail(ERD_TYPES.DISHWASHER_OPERATING_MODE)
     return !!r && Number.parseInt(r, 16) === 5
   }
 
@@ -253,7 +253,7 @@ export class SmartHQDishWasher extends deviceBase {
    * confirmed against a real appliance log (#22).
    */
   private async getRemainingSeconds(): Promise<number> {
-    const r = await this.try_get_erd_value(ERD_TYPES.DISHWASHER_TIME_REMAINING)
+    const r = await this.readErdOrFail(ERD_TYPES.DISHWASHER_TIME_REMAINING)
     if (!r) {
       return 0
     }

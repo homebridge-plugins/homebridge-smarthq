@@ -48,6 +48,7 @@ describe('the token of the GE account', () => {
       },
       platform: {
         getLiveErd: () => undefined,
+        getLastErd: () => undefined,
       },
       debugLog: async () => {},
       warnLog: async () => {},

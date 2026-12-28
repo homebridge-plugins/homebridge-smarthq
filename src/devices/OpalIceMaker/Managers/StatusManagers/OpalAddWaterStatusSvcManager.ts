@@ -3,6 +3,7 @@ import type { devicesConfig, SmartHqContext, SmartHQPlatform } from '@root'
 import type { PlatformAccessory, Service } from 'homebridge'
 
 import { OpalDeviceBase } from '@opal/OpalDeviceBase.js'
+import { ERD_TYPES } from '@root'
 
 export class OpalAddWaterStatusSvcManager extends OpalDeviceBase {
   public service: Service
@@ -46,7 +47,7 @@ export class OpalAddWaterStatusSvcManager extends OpalDeviceBase {
 
     service
       .getCharacteristic(this.platform.Characteristic.ContactSensorState)
-      .onGet(() => this.addWaterCurrentStatus)
+      .onGet(() => this.whileReadable(ERD_TYPES.OIM_STATUS, () => this.addWaterCurrentStatus))
       .on('change', async (chg) => {
         if (chg.oldValue === this.AddWaterCurrentStatus.WATER_OK && chg.newValue === this.AddWaterCurrentStatus.ADD_WATER) {
           const notificationPath = this.platform.config.deviceOptions?.opal?.oplHKCAddWaterNotificationPath

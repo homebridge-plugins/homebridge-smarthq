@@ -52,9 +52,7 @@ export class OpalDescaleSvcManager extends OpalDeviceBase {
 
     service
       .getCharacteristic(this.platform.Characteristic.FilterChangeIndication)
-      .onGet(() => {
-        return this.descaleStatus
-      })
+      .onGet(() => this.whileReadable(ERD_TYPES.OIM_NEEDS_DESCALING, () => this.descaleStatus))
       .on('change', async (chg) => {
         if (chg.oldValue === this.platform.Characteristic.FilterChangeIndication.FILTER_OK && chg.newValue === this.platform.Characteristic.FilterChangeIndication.CHANGE_FILTER) {
           const notificationPath = this.platform.config.deviceOptions?.opal?.oplHKCDescaleNotificationPath

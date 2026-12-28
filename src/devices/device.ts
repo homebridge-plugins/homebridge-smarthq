@@ -541,22 +541,31 @@ export abstract class deviceBase {
     }
   }
 
+  /**
+   * Read an ERD for the plugin's own work: undefined when there is no value now,
+   * whatever the reason. Never throws, so it is safe in a timer.
+   *
+   * ⚠️ Not for what a tile shows, as a failed read then looks like "off" or
+   * "closed". Use readErdOrFail there.
+   */
   async readErd(erd: string): Promise<string | undefined> {
     try {
-      return await this.readErdOrFail(erd)
+      return await this.readCurrentErd(erd)
     } catch {
       return undefined
     }
   }
 
   /**
-   * Read an ERD, and tell "not reported by this appliance" (undefined) apart from
-   * "could not be read now" (throws, which HomeKit shows as No Response).
-   *
-   * Use it where taking the second for the first does harm: an oven which is on
-   * would look off, or a tile would be removed.
+   * Read an ERD for a tile, and tell "not reported by this appliance" (undefined)
+   * apart from "could not be read now" (throws, which HomeKit shows as No
+   * Response). A value which this model only pushes stays the last pushed one.
    */
   async readErdOrFail(erd: string): Promise<string | undefined> {
+    return await this.readCurrentErd(erd) ?? this.platform.getLastErd(this.getApplianceId(), erd)
+  }
+
+  private async readCurrentErd(erd: string): Promise<string | undefined> {
     // Prefer the value the appliance pushed to us over the websocket: it is
     // more current than anything we could fetch, free to read, and proves the
     // ERD works whatever the REST endpoint has previously said about it

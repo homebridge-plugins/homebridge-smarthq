@@ -104,16 +104,17 @@ export class OpalProgressSvcManager extends OpalDeviceBase {
 
       return productionValueMinutes
     } catch (err) {
-      const typedErr = err as { message: string }
-      this.platform.errorLog(`Monitor error: ${typedErr.message}`)
+      // It could not be read, which is not the same as no ice
+      this.service?.updateCharacteristic(this.platform.Characteristic.RotationSpeed, err as Error)
+      this.service?.updateCharacteristic(this.platform.Characteristic.Active, err as Error)
       return 0
     }
   }
 
   // Get current production value
   private async getProductionValue(): Promise<[number, number]> {
+    const erdVal = await this.readErdOrFail(ERD_TYPES.OIM_PRODUCTION)
     try {
-      const erdVal = await this.readErd(ERD_TYPES.OIM_PRODUCTION)
       if (!erdVal) {
         return [0, 0]
       }

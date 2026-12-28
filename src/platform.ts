@@ -103,6 +103,8 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * freeze a value that is only available over HTTP.
    */
   private readonly erdCache: Map<string, Map<string, string>> = new Map()
+  /** The same, but kept when the websocket drops: see getLastErd() */
+  private readonly lastErds: Map<string, Map<string, string>> = new Map()
 
   /** Set at shutdown, so that nothing new is started on the way out */
   private stopped = false
@@ -251,6 +253,15 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
   }
 
   /**
+   * The last value the appliance pushed for an ERD, also when that was before
+   * the websocket dropped. It can be old, so it is only for an ERD which some
+   * models push and never answer: nothing newer can be asked for.
+   */
+  public getLastErd(applianceId: string, erd: string): string | undefined {
+    return this.lastErds.get(applianceId)?.get(normaliseErd(erd))
+  }
+
+  /**
    * The token the plugin is currently authenticated with.
    *
    * Exposed so the v2 transport can borrow it rather than logging in a second
@@ -282,9 +293,11 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
   }
 
   private setLiveErd(applianceId: string, erd: string, value: string) {
-    const applianceErds = this.erdCache.get(applianceId) ?? new Map<string, string>()
-    applianceErds.set(normaliseErd(erd), value)
-    this.erdCache.set(applianceId, applianceErds)
+    for (const values of [this.erdCache, this.lastErds]) {
+      const applianceErds = values.get(applianceId) ?? new Map<string, string>()
+      applianceErds.set(normaliseErd(erd), value)
+      values.set(applianceId, applianceErds)
+    }
   }
 
   /**

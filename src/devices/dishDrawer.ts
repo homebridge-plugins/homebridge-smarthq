@@ -201,16 +201,16 @@ export class SmartHQDishDrawer extends deviceBase {
       this.setServiceName(doorSensor, doorLabel)
       doorSensor
         .getCharacteristic(this.platform.Characteristic.ContactSensorState)
-        .onGet(async () => this.doorState(await this.try_get_erd_value(dishDrawerErd(index, 'door'))))
+        .onGet(async () => this.doorState(await this.readErdOrFail(dishDrawerErd(index, 'door'))))
 
       this.tubServices.set(index, { valve, doorSensor })
     }
   }
 
   /**
-   * Map a door ERD value to a contact state. An unreadable value is reported as
-   * closed (contact detected), matching how the other devices treat a missing
-   * reading - a drawer wrongly showing "open" is the more alarming failure.
+   * Map a door ERD value to a contact state. A value which this drawer does not
+   * report is closed (contact detected), matching how the other devices treat it -
+   * a drawer wrongly showing "open" is the more alarming failure.
    */
   private doorState(raw: string | undefined): number {
     return isDishDrawerDoorOpen(raw)
@@ -218,10 +218,10 @@ export class SmartHQDishDrawer extends deviceBase {
       : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
   }
 
-  /** Byte 1 of the cycle-status ERD for a tub, or undefined if unreadable. */
+  /** Byte 1 of the cycle-status ERD for a tub, or undefined if it is not reported. */
   private async cycleStatusByte(tub: number): Promise<number | undefined> {
     const erd = dishDrawerErd(tub, 'cycleStatus')
-    const raw = await this.try_get_erd_value(erd)
+    const raw = await this.readErdOrFail(erd)
     const byte = dishDrawerCycleStatusByte(raw)
     if (byte !== undefined && !isKnownDishDrawerCycleStatus(byte) && !this.reportedUnknownStatuses.has(byte)) {
       this.reportedUnknownStatuses.add(byte)
@@ -243,7 +243,7 @@ export class SmartHQDishDrawer extends deviceBase {
 
   /** Remaining cycle time in seconds for a tub. */
   private async getRemainingSeconds(tub: number): Promise<number> {
-    return dishDrawerRemainingSeconds(await this.try_get_erd_value(dishDrawerErd(tub, 'timeRemaining')))
+    return dishDrawerRemainingSeconds(await this.readErdOrFail(dishDrawerErd(tub, 'timeRemaining')))
   }
 
   /**

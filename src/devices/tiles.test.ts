@@ -92,6 +92,7 @@ describe('the tiles of an appliance after a restart', () => {
       Characteristic: api.hap.Characteristic,
       accessories: [],
       getLiveErd: () => undefined,
+      getLastErd: () => undefined,
     }, accessory, device)
     await vi.advanceTimersByTimeAsync(10)
     control.shutdown?.()

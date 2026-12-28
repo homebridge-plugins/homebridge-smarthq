@@ -3,6 +3,7 @@ import type { devicesConfig, SmartHqContext, SmartHQPlatform } from '@root'
 import type { PlatformAccessory, Service } from 'homebridge'
 
 import { OpalDeviceBase } from '@opal/OpalDeviceBase.js'
+import { ERD_TYPES } from '@root'
 
 export class OpalIceBucketStatusSvcManager extends OpalDeviceBase {
   public service: Service
@@ -46,7 +47,7 @@ export class OpalIceBucketStatusSvcManager extends OpalDeviceBase {
 
     service
       .getCharacteristic(this.platform.Characteristic.ContactSensorState)
-      .onGet(() => this.iceBucketCurrentStatus)
+      .onGet(() => this.whileReadable(ERD_TYPES.OIM_STATUS, () => this.iceBucketCurrentStatus))
       .on('change', async (chg) => {
         if (chg.oldValue === this.IceBucketFullStatus.ICE_BUCKET_NOT_FULL && chg.newValue === this.IceBucketFullStatus.ICE_BUCKET_FULL) {
           const notificationPath = this.platform.config.deviceOptions?.opal?.oplHKCIceBucketFullNotificationPath

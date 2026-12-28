@@ -38,7 +38,7 @@ export class OpalNightlightSvcManager extends OpalDeviceBase {
     service
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        const currentLevel = await this.readErd(ERD_TYPES.OIM_LIGHT_LEVEL)
+        const currentLevel = await this.readErdOrFail(ERD_TYPES.OIM_LIGHT_LEVEL)
         return currentLevel !== '00' // If the level is not OFF (00), return true (ON)
       })
       .onSet(async (value) => {
@@ -67,7 +67,7 @@ export class OpalNightlightSvcManager extends OpalDeviceBase {
         minStep: 50, // Step value (only allow OFF, LOW, and HIGH)
       })
       .onGet(async () => {
-        const currentLevel = await this.readErd(ERD_TYPES.OIM_LIGHT_LEVEL)
+        const currentLevel = await this.readErdOrFail(ERD_TYPES.OIM_LIGHT_LEVEL)
 
         // Map the light level to brightness values
         if (currentLevel === '02') { // HIGH

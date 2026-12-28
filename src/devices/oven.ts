@@ -200,7 +200,6 @@ export class SmartHQOven extends deviceBase {
   private probeTempSensor?: Service
   private cookTimeValve?: Service
   private cooktopSensor?: Service
-  private lastCooktopStatus?: string
   private probeRemovalLogged: boolean = false
   /** Last known bake target in Fahrenheit, used when starting a bake from HomeKit */
   private lastTargetTempF = 350
@@ -554,7 +553,7 @@ export class SmartHQOven extends deviceBase {
       // clamped to 60 minutes.
       .setProps({ maxValue: 86400 })
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.UPPER_OVEN_COOK_TIME_REMAINING)
+        const r = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_COOK_TIME_REMAINING)
         if (!r) {
           return 0
         }
@@ -778,7 +777,7 @@ export class SmartHQOven extends deviceBase {
       // clamped to 60 minutes.
       .setProps({ maxValue: 86400 })
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.LOWER_OVEN_COOK_TIME_REMAINING)
+        const r = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_COOK_TIME_REMAINING)
         if (!r) {
           return 0
         }
@@ -1361,12 +1360,10 @@ export class SmartHQOven extends deviceBase {
    * per-burner bytes are not reliably populated on all models.
    */
   private async isCooktopOn(): Promise<boolean> {
-    // Some models only push it, and the pushed value is dropped with the websocket
-    const r = await this.readErdOrFail(ERD_TYPES.COOKTOP_STATUS) ?? this.lastCooktopStatus
+    const r = await this.readErdOrFail(ERD_TYPES.COOKTOP_STATUS)
     if (!r) {
       throw noResponse(this.hap)
     }
-    this.lastCooktopStatus = r
     return Number.parseInt(r.substring(0, 2), 16) !== 0
   }
 

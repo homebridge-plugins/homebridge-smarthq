@@ -6,14 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomebridgeAPI } from '../../node_modules/homebridge/dist/api.js'
 import { geApi } from '../geApi.js'
 import { ERD_TYPES } from '../settings.js'
+import { SmartHQClothesDryer } from './clothesDryer.js'
+import { SmartHQClothesWasher } from './clothesWasher.js'
 import { SmartHQCoffeeMaker } from './coffeeMaker.js'
+import { SmartHQCombinationWasherDryer } from './combinationWasherDryer.js'
 import { SmartHQCooktop } from './cooktop.js'
 import { SmartHQDehumidifier } from './dehumidifier.js'
+import { DISH_DRAWER_TUBS, dishDrawerErd, SmartHQDishDrawer } from './dishDrawer.js'
+import { SmartHQDishWasher } from './dishwasher.js'
 import { SmartHQHood } from './hood.js'
 import { SmartHQKeurig } from './keurig.js'
 import { SmartHQIceMaker } from './OpalIceMaker/index.js'
 import { SmartHQOven } from './oven.js'
 import { SmartHQRefrigerator } from './refrigerator.js'
+import { SmartHQWaterFilter } from './waterFilter.js'
 import { SmartHQWaterHeater } from './waterHeater.js'
 
 vi.mock('../geApi.js', () => ({
@@ -54,10 +60,13 @@ async function readable(url: string) {
 const running: any[] = []
 /** Values the appliance sent by itself, over the websocket */
 let pushed: Record<string, string>
+/** The same, but not forgotten when the websocket closes */
+let lastPushed: Record<string, string>
 
 beforeEach(() => {
   vi.useFakeTimers()
   pushed = {}
+  lastPushed = {}
   erds = { ...supported }
   vi.mocked(geApi.get).mockReset().mockImplementation(readable)
   vi.mocked(geApi.post).mockReset()
@@ -68,11 +77,12 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function characteristicOf(Device: any, serviceName: string, characteristicName: string, options = {}) {
+async function characteristicOf(Device: any, serviceName: string, characteristicName: string, options = {}, earlierRun?: (accessory: any, api: any) => void) {
   const api: any = new HomebridgeAPI()
   const accessory = new api.platformAccessory('Appliance', api.hap.uuid.generate('appliance'))
   const device = { applianceId: 'appliance', nickname: 'Appliance', ...options }
   accessory.context = { device, userId: 'user' }
+  earlierRun?.(accessory, api)
   const control = new Device({
     api,
     log: {
@@ -82,11 +92,16 @@ async function characteristicOf(Device: any, serviceName: string, characteristic
       debug: vi.fn(),
       success: vi.fn(),
     },
-    config: {},
+    config: {
+      deviceOptions: {
+        opal: { opalProductionLimit: 10 },
+      },
+    },
     Service: api.hap.Service,
     Characteristic: api.hap.Characteristic,
     accessories: [],
     getLiveErd: (_appliance: string, erd: string) => pushed[erd],
+    getLastErd: (_appliance: string, erd: string) => lastPushed[erd],
     debugLog: vi.fn(),
     debugSuccessLog: vi.fn(),
   }, accessory, device)
@@ -295,11 +310,11 @@ describe('a state which cannot be read', () => {
     [SmartHQCooktop],
   ])('keeps the last value of a cooktop which only sends its status by itself, for %o', async (Device) => {
     delete erds[ERD_TYPES.COOKTOP_STATUS]
-    pushed[ERD_TYPES.COOKTOP_STATUS] = '01'
+    pushed[ERD_TYPES.COOKTOP_STATUS] = lastPushed[ERD_TYPES.COOKTOP_STATUS] = '01'
     const characteristic = await characteristicOf(Device, 'Cooktop', 'ContactSensorState')
     await expect(characteristic.handleGetRequest()).resolves.toBe(1)
 
-    // The websocket closed, so its values are gone
+    // The websocket closed
     pushed = {}
     await expect(characteristic.handleGetRequest()).resolves.toBe(1)
   })
@@ -331,5 +346,366 @@ describe('a state which cannot be read', () => {
         value: '0'.repeat(26),
       }),
     )
+  })
+})
+
+/** The same for the other appliances: closed, empty, idle or 100 % were shown too */
+describe('a tile of another appliance', () => {
+  const options = { showRunningSwitch: true, showSmartDrySwitch: true }
+
+  it.each([
+    [
+      SmartHQDehumidifier,
+      'Dehumidifier',
+      'Active',
+      ERD_TYPES.AIR_CONDITIONER_POWER_STATUS,
+      '01',
+      1,
+    ],
+    [
+      SmartHQDehumidifier,
+      'Dehumidifier',
+      'CurrentHumidifierDehumidifierState',
+      ERD_TYPES.AIR_CONDITIONER_POWER_STATUS,
+      '01',
+      3,
+    ],
+    [
+      SmartHQDehumidifier,
+      'Dehumidifier',
+      'RotationSpeed',
+      ERD_TYPES.AIR_CONDITIONER_FAN_SETTING,
+      '08',
+      100,
+    ],
+    [
+      SmartHQDehumidifier,
+      'Bucket Full',
+      'OccupancyDetected',
+      ERD_TYPES.DHUM_MAINTENANCE,
+      '01',
+      1,
+    ],
+    [
+      SmartHQDehumidifier,
+      'Smart Dry',
+      'On',
+      ERD_TYPES.AIR_CONDITIONER_FAN_SETTING,
+      '10',
+      true,
+    ],
+    [
+      SmartHQCoffeeMaker,
+      'Brew',
+      'On',
+      ERD_TYPES.CCM_IS_BREWING,
+      '01',
+      true,
+    ],
+    [
+      SmartHQCoffeeMaker,
+      'Carafe',
+      'OccupancyDetected',
+      ERD_TYPES.CCM_POT_PRESENT,
+      '01',
+      1,
+    ],
+    [
+      SmartHQCoffeeMaker,
+      'Out of Water',
+      'OccupancyDetected',
+      ERD_TYPES.CCM_OUT_OF_WATER,
+      '01',
+      1,
+    ],
+    [
+      SmartHQKeurig,
+      'K-Cup Hot Water',
+      'On',
+      ERD_TYPES.HOT_WATER_SET_TEMP,
+      'BE',
+      true,
+    ],
+    [
+      SmartHQKeurig,
+      'Hot Water Dispensing',
+      'OccupancyDetected',
+      ERD_TYPES.HOT_WATER_IN_USE,
+      '01',
+      1,
+    ],
+    [
+      SmartHQClothesWasher,
+      'Washer',
+      'Active',
+      ERD_TYPES.LAUNDRY_MACHINE_STATE,
+      '02',
+      1,
+    ],
+    [
+      SmartHQClothesWasher,
+      'Washer Running',
+      'On',
+      ERD_TYPES.LAUNDRY_MACHINE_STATE,
+      '02',
+      true,
+    ],
+    [
+      SmartHQClothesWasher,
+      'Washer Door',
+      'ContactSensorState',
+      ERD_TYPES.LAUNDRY_DOOR,
+      '00',
+      1,
+    ],
+    [
+      SmartHQClothesWasher,
+      'Washer Door Lock',
+      'LockCurrentState',
+      ERD_TYPES.LAUNDRY_DOOR_LOCK,
+      '01',
+      1,
+    ],
+    [
+      SmartHQClothesDryer,
+      'Dryer',
+      'InUse',
+      ERD_TYPES.LAUNDRY_MACHINE_STATE,
+      '02',
+      1,
+    ],
+    [
+      SmartHQClothesDryer,
+      'Dryer Door',
+      'ContactSensorState',
+      ERD_TYPES.LAUNDRY_DOOR,
+      '00',
+      1,
+    ],
+    [
+      SmartHQCombinationWasherDryer,
+      'Washer/Dryer',
+      'Active',
+      ERD_TYPES.LAUNDRY_MACHINE_STATE,
+      '02',
+      1,
+    ],
+    [
+      SmartHQCombinationWasherDryer,
+      'Washer/Dryer Door',
+      'ContactSensorState',
+      ERD_TYPES.LAUNDRY_DOOR,
+      '00',
+      1,
+    ],
+    [
+      SmartHQDishWasher,
+      'Dishwasher',
+      'Active',
+      ERD_TYPES.DISHWASHER_OPERATING_MODE,
+      '05',
+      1,
+    ],
+    [
+      SmartHQDishWasher,
+      'Dishwasher',
+      'RemainingDuration',
+      ERD_TYPES.DISHWASHER_TIME_REMAINING,
+      '000A',
+      600,
+    ],
+    [
+      SmartHQDishWasher,
+      'Dishwasher Door',
+      'ContactSensorState',
+      ERD_TYPES.DISHWASHER_DOOR_STATUS,
+      '00',
+      1,
+    ],
+    [
+      SmartHQRefrigerator,
+      'Fridge Right Door',
+      'ContactSensorState',
+      ERD_TYPES.DOOR_STATUS,
+      '010000',
+      1,
+    ],
+    [
+      SmartHQRefrigerator,
+      'Fridge Ice Bucket',
+      'ContactSensorState',
+      ERD_TYPES.ICE_MAKER_BUCKET_STATUS,
+      '20',
+      1,
+    ],
+    [
+      SmartHQRefrigerator,
+      'Ice Maker',
+      'On',
+      ERD_TYPES.ICE_MAKER_CONTROL,
+      '01',
+      true,
+    ],
+    [
+      SmartHQRefrigerator,
+      'Turbo Cool',
+      'On',
+      ERD_TYPES.TURBO_COOL_STATUS,
+      '01',
+      true,
+    ],
+    [
+      SmartHQRefrigerator,
+      'Turbo Freeze',
+      'On',
+      ERD_TYPES.TURBO_FREEZE_STATUS,
+      '01',
+      true,
+    ],
+    [
+      SmartHQRefrigerator,
+      'Air Filter',
+      'FilterChangeIndication',
+      ERD_TYPES.AIR_FILTER_STATUS,
+      '01',
+      1,
+    ],
+    [
+      SmartHQWaterHeater,
+      'Water Heater',
+      'TargetHeatingCoolingState',
+      ERD_TYPES.WATER_HEATER_MODE,
+      '04',
+      0,
+    ],
+    [
+      SmartHQWaterFilter,
+      'Water Flow',
+      'InUse',
+      ERD_TYPES.WATER_FILTER_FLOW_RATE,
+      '0010',
+      1,
+    ],
+    [
+      SmartHQWaterFilter,
+      'Water Leak',
+      'LeakDetected',
+      ERD_TYPES.WATER_FILTER_LEAK_VALIDITY,
+      '01',
+      1,
+    ],
+    [
+      SmartHQWaterFilter,
+      'Water Filter',
+      'FilterLifeLevel',
+      ERD_TYPES.WATER_FILTER_LIFE_REMAINING,
+      '00000032',
+      50,
+    ],
+    [
+      SmartHQIceMaker,
+      'Opal Power',
+      'On',
+      ERD_TYPES.OIM_POWER,
+      '01',
+      true,
+    ],
+    [
+      SmartHQIceMaker,
+      'Opal Nightlight',
+      'Brightness',
+      ERD_TYPES.OIM_LIGHT_LEVEL,
+      '02',
+      50,
+    ],
+    [
+      SmartHQDishDrawer,
+      DISH_DRAWER_TUBS[0].label,
+      'Active',
+      dishDrawerErd(DISH_DRAWER_TUBS[0].index, 'cycleStatus'),
+      '0004',
+      1,
+    ],
+  ])('is No Response when it cannot be read, for %o %s %s', async (Device, service, characteristicName, erd, raw, value) => {
+    erds[erd] = raw
+    const characteristic = await characteristicOf(Device, service, characteristicName, options)
+    await expect(characteristic.handleGetRequest()).resolves.toBe(value)
+
+    vi.mocked(geApi.get).mockRejectedValue(new Error('GE is down'))
+    await expect(characteristic.handleGetRequest()).rejects.toBe(NO_RESPONSE)
+  })
+
+  it.each([
+    [SmartHQDehumidifier, 'Dehumidifier', 'CurrentRelativeHumidity'],
+    [SmartHQCoffeeMaker, 'Water Temperature', 'CurrentTemperature'],
+    [SmartHQKeurig, 'Hot Water Ready', 'OccupancyDetected'],
+    [SmartHQRefrigerator, 'Freezer Ice Bucket', 'ContactSensorState'],
+    [SmartHQWaterHeater, 'Water Heater', 'CurrentTemperature'],
+    [SmartHQIceMaker, 'Opal Descale', 'FilterChangeIndication'],
+    [SmartHQIceMaker, 'Opal Filter Maintenance', 'FilterChangeIndication'],
+    [SmartHQIceMaker, 'Opal Ice Bucket Full Sensor', 'ContactSensorState'],
+    [SmartHQIceMaker, 'Opal Add Water Sensor', 'ContactSensorState'],
+  ])('keeps its usual value only when the appliance does not report it, for %o %s %s', async (Device, service, characteristicName) => {
+    const characteristic = await characteristicOf(Device, service, characteristicName)
+    await expect(characteristic.handleGetRequest()).resolves.toEqual(expect.any(Number))
+
+    const another = await characteristicOf(Device, service, characteristicName)
+    vi.mocked(geApi.get).mockRejectedValue(new Error('GE is down'))
+    await expect(another.handleGetRequest()).rejects.toBe(NO_RESPONSE)
+  })
+
+  it.each(['CurrentTemperature', 'TargetTemperature'])('is No Response for the %s of a fridge', async (characteristicName) => {
+    const characteristic = await characteristicOf(SmartHQRefrigerator, 'Fridge', characteristicName)
+    await expect(characteristic.handleGetRequest()).resolves.toBeCloseTo(2.8, 0)
+
+    vi.mocked(geApi.get).mockRejectedValue(new Error('GE is down'))
+    await expect(characteristic.handleGetRequest()).rejects.toBe(NO_RESPONSE)
+  })
+
+  it('shows no progress of an ice maker which cannot be read', async () => {
+    erds[ERD_TYPES.OIM_PRODUCTION] = '05'
+    const speed = await characteristicOf(SmartHQIceMaker, 'Opal Progress', 'RotationSpeed')
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+    await expect(speed.handleGetRequest()).resolves.toBe(50)
+
+    vi.mocked(geApi.get).mockRejectedValue(new Error('GE is down'))
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+    await expect(speed.handleGetRequest()).rejects.toBe(NO_RESPONSE)
+
+    vi.mocked(geApi.get).mockImplementation(readable)
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+    await expect(speed.handleGetRequest()).resolves.toBe(50)
+  })
+
+  it('keeps the last value which the appliance only sends by itself', async () => {
+    const { index, label } = DISH_DRAWER_TUBS[0]
+    lastPushed[dishDrawerErd(index, 'cycleStatus')] = '0004'
+    const characteristic = await characteristicOf(SmartHQDishDrawer, label, 'Active')
+
+    await expect(characteristic.handleGetRequest()).resolves.toBe(1)
+  })
+})
+
+/** The doors are looked up at the start. When that failed, an old tile kept the value of the last run. */
+describe('the door tile of a fridge from an earlier run', () => {
+  const withDoor = (accessory: any, api: any) => {
+    accessory.addService(api.hap.Service.ContactSensor, 'Freezer Door', 'FreezerDoor').updateCharacteristic(api.hap.Characteristic.ContactSensorState, 1)
+  }
+
+  it('is No Response when the doors could not be looked up, and works again after that', async () => {
+    vi.mocked(geApi.get).mockRejectedValue(new Error('GE is down'))
+    const door = await characteristicOf(SmartHQRefrigerator, 'Freezer Door', 'ContactSensorState', {}, withDoor)
+    await expect(door.handleGetRequest()).rejects.toBe(NO_RESPONSE)
+
+    erds[ERD_TYPES.DOOR_STATUS] = '000000'
+    vi.mocked(geApi.get).mockImplementation(readable)
+    await expect(door.handleGetRequest()).resolves.toBe(0)
+  })
+
+  it('does not say open for a door which the fridge does not have', async () => {
+    erds[ERD_TYPES.DOOR_STATUS] = '0000FF'
+    const door = await characteristicOf(SmartHQRefrigerator, 'Freezer Door', 'ContactSensorState', {}, withDoor)
+
+    await expect(door.handleGetRequest()).resolves.toBe(0)
   })
 })

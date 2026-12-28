@@ -156,12 +156,12 @@ export class SmartHQDehumidifier extends deviceBase {
 
     this.dehumidifier
       .getCharacteristic(Characteristic.Active)
-      .onGet(async () => this.isOn(await this.readErd(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)))
+      .onGet(async () => this.isOn(await this.readErdOrFail(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)))
       .onSet(async value => this.writeErd(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS, value === Characteristic.Active.ACTIVE))
 
     this.dehumidifier
       .getCharacteristic(Characteristic.CurrentHumidifierDehumidifierState)
-      .onGet(async () => this.currentState(await this.readErd(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)))
+      .onGet(async () => this.currentState(await this.readErdOrFail(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)))
 
     // A dehumidifier can only dehumidify
     this.dehumidifier
@@ -174,21 +174,21 @@ export class SmartHQDehumidifier extends deviceBase {
 
     this.dehumidifier
       .getCharacteristic(Characteristic.CurrentRelativeHumidity)
-      .onGet(async () => currentHumidity(await this.readErd(ERD_TYPES.DHUM_CURRENT_HUMIDITY))
+      .onGet(async () => currentHumidity(await this.readErdOrFail(ERD_TYPES.DHUM_CURRENT_HUMIDITY))
         ?? this.dehumidifier.getCharacteristic(Characteristic.CurrentRelativeHumidity).value
         ?? 0)
 
     this.dehumidifier
       .getCharacteristic(Characteristic.RelativeHumidityDehumidifierThreshold)
       .setProps({ minValue: MIN_HUMIDITY, maxValue: MAX_HUMIDITY, minStep: HUMIDITY_STEP })
-      .onGet(async () => targetHumidity(await this.readErd(ERD_TYPES.DHUM_TARGET_HUMIDITY))
+      .onGet(async () => targetHumidity(await this.readErdOrFail(ERD_TYPES.DHUM_TARGET_HUMIDITY))
         ?? this.dehumidifier.getCharacteristic(Characteristic.RelativeHumidityDehumidifierThreshold).value
         ?? MIN_HUMIDITY)
       .onSet(async value => this.writeErd(ERD_TYPES.DHUM_TARGET_HUMIDITY, targetHumidityValue(Number(value))))
 
     this.dehumidifier
       .getCharacteristic(Characteristic.RotationSpeed)
-      .onGet(async () => fanToSpeed(await this.readErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING), this.mediumFan)
+      .onGet(async () => fanToSpeed(await this.readErdOrFail(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING), this.mediumFan)
         ?? this.dehumidifier.getCharacteristic(Characteristic.RotationSpeed).value
         ?? 0)
       .onSet(async value => this.setFanSpeed(value))
@@ -199,7 +199,7 @@ export class SmartHQDehumidifier extends deviceBase {
     this.setServiceName(this.bucketSensor, 'Bucket Full')
     this.bucketSensor
       .getCharacteristic(Characteristic.OccupancyDetected)
-      .onGet(async () => this.occupancy(bucketFull(await this.readErd(ERD_TYPES.DHUM_MAINTENANCE)) ?? false))
+      .onGet(async () => this.occupancy(bucketFull(await this.readErdOrFail(ERD_TYPES.DHUM_MAINTENANCE)) ?? false))
 
     // Smart Dry: an opt-in switch, as HomeKit's dehumidifier has no place for it
     const smartDry = this.accessory!.getService('Smart Dry')
@@ -209,7 +209,7 @@ export class SmartHQDehumidifier extends deviceBase {
       this.setServiceName(this.smartDrySwitch, 'Smart Dry')
       this.smartDrySwitch
         .getCharacteristic(Characteristic.On)
-        .onGet(async () => isSmartDry(await this.readErd(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING)))
+        .onGet(async () => isSmartDry(await this.readErdOrFail(ERD_TYPES.AIR_CONDITIONER_FAN_SETTING)))
         .onSet(async value => this.setSmartDry(value === true))
     } else if (smartDry) {
       this.accessory!.removeService(smartDry)

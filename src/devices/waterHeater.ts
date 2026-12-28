@@ -196,15 +196,10 @@ export class SmartHQWaterHeater extends deviceBase {
     heaterService
       .getCharacteristic(this.platform.Characteristic.CurrentHeatingCoolingState)
       .onGet(async () => {
-        try {
-          const onVacation = await this.readErd(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION
-          return onVacation
-            ? this.platform.Characteristic.CurrentHeatingCoolingState.OFF
-            : this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
-        } catch (error: any) {
-          this.warnLog?.(`Water Heater State error: ${error?.message ?? error}`)
-          return this.platform.Characteristic.CurrentHeatingCoolingState.OFF
-        }
+        const onVacation = await this.readErdOrFail(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION
+        return onVacation
+          ? this.platform.Characteristic.CurrentHeatingCoolingState.OFF
+          : this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
       })
 
     heaterService
@@ -213,15 +208,10 @@ export class SmartHQWaterHeater extends deviceBase {
         validValues: [this.platform.Characteristic.TargetHeatingCoolingState.OFF, this.platform.Characteristic.TargetHeatingCoolingState.HEAT],
       })
       .onGet(async () => {
-        try {
-          const onVacation = await this.readErd(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION
-          return onVacation
-            ? this.platform.Characteristic.TargetHeatingCoolingState.OFF
-            : this.platform.Characteristic.TargetHeatingCoolingState.HEAT
-        } catch (error: any) {
-          this.warnLog?.(`Water Heater Target State error: ${error?.message ?? error}`)
-          return this.platform.Characteristic.TargetHeatingCoolingState.OFF
-        }
+        const onVacation = await this.readErdOrFail(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION
+        return onVacation
+          ? this.platform.Characteristic.TargetHeatingCoolingState.OFF
+          : this.platform.Characteristic.TargetHeatingCoolingState.HEAT
       })
       .onSet(async (value) => {
         // A water heater has no off. Vacation is the nearest thing its panel
@@ -247,17 +237,12 @@ export class SmartHQWaterHeater extends deviceBase {
     heaterService
       .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
       .onGet(async () => {
-        try {
-          const celsius = await this.readTemperatureC(ERD_TYPES.WATER_HEATER_CURRENT_TEMPERATURE)
-          if (celsius === undefined) {
-            return this.lastCurrentTempC ?? 50
-          }
-          this.lastCurrentTempC = celsius
-          return celsius
-        } catch (error: any) {
-          this.warnLog?.(`Water Heater Current Temp error: ${error?.message ?? error}`)
+        const celsius = await this.readTemperatureC(ERD_TYPES.WATER_HEATER_CURRENT_TEMPERATURE)
+        if (celsius === undefined) {
           return this.lastCurrentTempC ?? 50
         }
+        this.lastCurrentTempC = celsius
+        return celsius
       })
 
     heaterService
@@ -271,17 +256,12 @@ export class SmartHQWaterHeater extends deviceBase {
         minStep: 1,
       })
       .onGet(async () => {
-        try {
-          const celsius = await this.readTemperatureC(ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE)
-          if (celsius === undefined) {
-            return this.lastTargetTempC ?? 50
-          }
-          this.lastTargetTempC = celsius
-          return celsius
-        } catch (error: any) {
-          this.warnLog?.(`Water Heater Target Temp error: ${error?.message ?? error}`)
+        const celsius = await this.readTemperatureC(ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE)
+        if (celsius === undefined) {
           return this.lastTargetTempC ?? 50
         }
+        this.lastTargetTempC = celsius
+        return celsius
       })
       .onSet(async (value) => {
         await this.writeErd(ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE, celsiusToWaterHeaterTenths(Number(value)))
@@ -306,11 +286,12 @@ export class SmartHQWaterHeater extends deviceBase {
    * that would say otherwise, and is worth wiring in the moment a celsius
    * appliance turns up rather than guessing at its values now.
    *
-   * Returns undefined when the appliance did not answer, so the caller can hold
-   * its previous reading instead of publishing a temperature nobody measured.
+   * Returns undefined when the appliance gave no temperature, so the caller can
+   * hold its previous reading instead of publishing one nobody measured. Throws
+   * when it could not be read, which HomeKit shows as No Response.
    */
   private async readTemperatureC(erd: string): Promise<number | undefined> {
-    const raw = await this.readErd(erd)
+    const raw = await this.readErdOrFail(erd)
     if (!raw) {
       return undefined
     }

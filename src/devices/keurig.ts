@@ -163,7 +163,7 @@ export class SmartHQKeurig extends deviceBase {
     kcupSwitch
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.HOT_WATER_SET_TEMP)
+        const r = await this.readErdOrFail(ERD_TYPES.HOT_WATER_SET_TEMP)
         if (!r) {
           return false
         }
@@ -189,7 +189,7 @@ export class SmartHQKeurig extends deviceBase {
     readySensor
       .getCharacteristic(this.platform.Characteristic.OccupancyDetected)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.HOT_WATER_STATUS)
+        const r = await this.readErdOrFail(ERD_TYPES.HOT_WATER_STATUS)
         const parsed = parseHotWaterStatus(r)
         return parsed.status === 'READY'
           ? this.platform.Characteristic.OccupancyDetected.OCCUPANCY_DETECTED
@@ -217,7 +217,7 @@ export class SmartHQKeurig extends deviceBase {
     dispensingSensor
       .getCharacteristic(this.platform.Characteristic.OccupancyDetected)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.HOT_WATER_IN_USE)
+        const r = await this.readErdOrFail(ERD_TYPES.HOT_WATER_IN_USE)
         const isUsing = r
           ? Number.parseInt(r, 16) !== 0
           : false

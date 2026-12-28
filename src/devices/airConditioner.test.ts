@@ -15,7 +15,7 @@ describe('an air conditioner with no filter status', () => {
       displayName: 'Air Conditioner',
       context: { device: {} },
     }
-    ac.readErd = vi.fn(async () => value)
+    ac.readErdOrFail = vi.fn(async () => value)
     ac.platform = {
       log: {
         info: vi.fn(),
@@ -48,7 +48,7 @@ describe('an air conditioner with no filter status', () => {
     await ac.handleGetFilterChangeIndication()
     await ac.handleGetFilterChangeIndication()
 
-    expect(ac.readErd).toHaveBeenCalledTimes(1)
+    expect(ac.readErdOrFail).toHaveBeenCalledTimes(1)
     expect(ac.platform.log.info).toHaveBeenCalledTimes(1)
   })
 })

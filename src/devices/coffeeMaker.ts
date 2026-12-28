@@ -100,7 +100,7 @@ export class SmartHQCoffeeMaker extends deviceBase {
     this.brewSwitch.setPrimaryService(true)
     this.brewSwitch
       .getCharacteristic(Characteristic.On)
-      .onGet(async () => erdFlag(await this.readErd(ERD_TYPES.CCM_IS_BREWING)) ?? false)
+      .onGet(async () => erdFlag(await this.readErdOrFail(ERD_TYPES.CCM_IS_BREWING)) ?? false)
       .onSet(async value => this.setBrewing(Boolean(value)))
 
     // Carafe: detected while the pot is in place
@@ -109,7 +109,7 @@ export class SmartHQCoffeeMaker extends deviceBase {
     this.setServiceName(this.carafeSensor, 'Carafe')
     this.carafeSensor
       .getCharacteristic(Characteristic.OccupancyDetected)
-      .onGet(async () => this.occupancy(erdFlag(await this.readErd(ERD_TYPES.CCM_POT_PRESENT)) ?? false))
+      .onGet(async () => this.occupancy(erdFlag(await this.readErdOrFail(ERD_TYPES.CCM_POT_PRESENT)) ?? false))
 
     // Out of Water: detected when the reservoir needs filling
     this.outOfWaterSensor = this.accessory!.getService('Out of Water')
@@ -117,7 +117,7 @@ export class SmartHQCoffeeMaker extends deviceBase {
     this.setServiceName(this.outOfWaterSensor, 'Out of Water')
     this.outOfWaterSensor
       .getCharacteristic(Characteristic.OccupancyDetected)
-      .onGet(async () => this.occupancy(erdFlag(await this.readErd(ERD_TYPES.CCM_OUT_OF_WATER)) ?? false))
+      .onGet(async () => this.occupancy(erdFlag(await this.readErdOrFail(ERD_TYPES.CCM_OUT_OF_WATER)) ?? false))
 
     // Water Temperature: the heater's current water temperature
     this.waterTempSensor = this.accessory!.getService('Water Temperature')
@@ -135,11 +135,11 @@ export class SmartHQCoffeeMaker extends deviceBase {
   private async currentWaterTemp(): Promise<number> {
     const { CurrentTemperature } = this.platform.Characteristic
     const shown = this.waterTempSensor.getCharacteristic(CurrentTemperature).value
-    const brewing = erdFlag(await this.readErd(ERD_TYPES.CCM_IS_BREWING))
+    const brewing = erdFlag(await this.readErdOrFail(ERD_TYPES.CCM_IS_BREWING))
     if (brewing === false && typeof shown === 'number' && shown !== 0) {
       return shown
     }
-    const celsius = waterTempCelsius(await this.readErd(ERD_TYPES.CCM_CURRENT_WATER_TEMPERATURE))
+    const celsius = waterTempCelsius(await this.readErdOrFail(ERD_TYPES.CCM_CURRENT_WATER_TEMPERATURE))
     return celsius ?? (typeof shown === 'number'
       ? shown
       : 0)

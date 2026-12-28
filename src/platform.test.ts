@@ -268,6 +268,8 @@ describe('smartHQPlatform live ERD cache', () => {
     ;(platform as any).clearLiveErds()
 
     expect(platform.getLiveErd('APPLIANCE1', '0x1160')).toBeUndefined()
+    // Kept apart, for what the appliance sends but never answers
+    expect(platform.getLastErd('APPLIANCE1', '0x1160')).toBe('00D3')
   })
 
   /**

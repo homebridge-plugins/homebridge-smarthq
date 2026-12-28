@@ -181,7 +181,7 @@ export class SmartHQHood extends deviceBase {
   }
 
   private async getFanSpeed(): Promise<FanSpeed> {
-    const value = await this.readErd(ERD_TYPES.HOOD_FAN_SPEED)
+    const value = await this.readErdOrFail(ERD_TYPES.HOOD_FAN_SPEED)
     if (!value) {
       throw new Error('Failed to get fan speed: ERD not available')
     }
@@ -193,7 +193,7 @@ export class SmartHQHood extends deviceBase {
   }
 
   private async getLightLevel(): Promise<LightLevel> {
-    const value = await this.readErd(ERD_TYPES.HOOD_LIGHT_LEVEL)
+    const value = await this.readErdOrFail(ERD_TYPES.HOOD_LIGHT_LEVEL)
     if (!value) {
       throw new Error('Failed to get light level: ERD not available')
     }

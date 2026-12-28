@@ -315,7 +315,7 @@ export class SmartHQAirConditioner extends deviceBase {
   // API
 
   private async getErdValue(erd: string): Promise<string> {
-    const value = await this.readErd(erd)
+    const value = await this.readErdOrFail(erd)
     if (!value) {
       throw new Error(`Failed to fetch ERD ${erd}: No value returned`)
     }

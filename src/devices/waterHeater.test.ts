@@ -183,6 +183,7 @@ describe('water heater kept off', () => {
     const heater = new SmartHQWaterHeater(platform, accessory as any, device)
     const erds: Record<string, string | undefined> = {}
     vi.spyOn(heater, 'readErd').mockImplementation(async erd => erds[erd])
+    vi.spyOn(heater, 'readErdOrFail').mockImplementation(async erd => erds[erd])
     const writeErd = vi.spyOn(heater, 'writeErd').mockImplementation(async (erd, value) => {
       erds[erd] = value as string
     })

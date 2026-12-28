@@ -2,7 +2,7 @@
  *
  * refrigeratorUnified.ts: @homebridge-plugins/homebridge-smarthq - Unified HAP/Matter implementation.
  */
-import type { PlatformAccessory } from 'homebridge'
+import type { PlatformAccessory, Service } from 'homebridge'
 
 import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext } from '../settings.js'
@@ -197,9 +197,9 @@ export class SmartHQRefrigerator extends deviceBase {
     this.matterUuid = matterAPI.uuid.generate(serialNumber)
 
     const [fridgeTemp, freezerTemp, fridgeSetpoint] = await Promise.all([
-      this.parseTemperature('fridge'),
-      this.parseTemperature('freezer'),
-      this.parseSetpoint('fridge'),
+      this.parseTemperature('fridge').catch(() => undefined),
+      this.parseTemperature('freezer').catch(() => undefined),
+      this.parseSetpoint('fridge').catch(() => undefined),
     ])
 
     const measured = (celsius: number | undefined): number | null => celsius === undefined
@@ -352,7 +352,7 @@ export class SmartHQRefrigerator extends deviceBase {
     }
 
     const parseDoorByte = async (byteIndex: 0 | 1 | 2): Promise<boolean> => {
-      const r = await this.readErd(ERD_TYPES.DOOR_STATUS)
+      const r = await this.readErdOrFail(ERD_TYPES.DOOR_STATUS)
       if (!r) {
         return false
       }
@@ -361,10 +361,51 @@ export class SmartHQRefrigerator extends deviceBase {
         const byteValue = r.substring(byteIndex * 2, byteIndex * 2 + 2)
         const state = Number.parseInt(byteValue, 16)
         this.debugLog(`Door byte${byteIndex} value: ${byteValue} = ${state}`)
-        return state !== 0
+        // FF is a door this fridge does not have
+        return state > 0 && state !== 0xFF
       } catch (parseError) {
         this.debugLog(`Door byte${byteIndex} parse error: ${parseError}`)
         return false
+      }
+    }
+
+    const doors = [
+      {
+        name: 'Fridge Right Door',
+        subtype: 'FridgeRightDoor',
+        byteIndex: 0,
+        key: 'byte0',
+      },
+      {
+        name: 'Fridge Left Door',
+        subtype: 'FridgeLeftDoor',
+        byteIndex: 1,
+        key: 'byte1',
+      },
+      {
+        name: 'Freezer Door',
+        subtype: 'FreezerDoor',
+        byteIndex: 2,
+        key: 'byte2',
+      },
+    ] as const
+
+    const showDoor = (door: Service, name: string, byteIndex: 0 | 1 | 2) => {
+      this.setServiceName(door, name)
+      door
+        .getCharacteristic(this.platform.Characteristic.ContactSensorState)
+        .onGet(async () => {
+          const isOpen = await parseDoorByte(byteIndex)
+          return isOpen ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
+        })
+    }
+
+    // The tiles of an earlier run do not wait for the check below: when that
+    // fails they would keep the value of the last run
+    for (const { name, byteIndex } of doors) {
+      const door = this.accessory!.getService(name)
+      if (door) {
+        showDoor(door, name, byteIndex)
       }
     }
 
@@ -372,46 +413,16 @@ export class SmartHQRefrigerator extends deviceBase {
     (async () => {
       const availableDoors = await checkDoorAvailability()
 
-      // Byte 0: Fridge Right Door
-      if (availableDoors.byte0) {
-        const fridgeRightDoor = this.accessory!.getService('Fridge Right Door') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Fridge Right Door', 'FridgeRightDoor')
-        this.setServiceName(fridgeRightDoor, 'Fridge Right Door')
-        fridgeRightDoor
-          .getCharacteristic(this.platform.Characteristic.ContactSensorState)
-          .onGet(async () => {
-            const isOpen = await parseDoorByte(0)
-            return isOpen ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
-          })
-      }
-
-      // Byte 1: Fridge Left Door
-      if (availableDoors.byte1) {
-        const fridgeLeftDoor = this.accessory!.getService('Fridge Left Door') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Fridge Left Door', 'FridgeLeftDoor')
-        this.setServiceName(fridgeLeftDoor, 'Fridge Left Door')
-        fridgeLeftDoor
-          .getCharacteristic(this.platform.Characteristic.ContactSensorState)
-          .onGet(async () => {
-            const isOpen = await parseDoorByte(1)
-            return isOpen ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
-          })
-      }
-
-      // Byte 2: Freezer Door
-      if (availableDoors.byte2) {
-        const freezerDoor = this.accessory!.getService('Freezer Door') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Freezer Door', 'FreezerDoor')
-        this.setServiceName(freezerDoor, 'Freezer Door')
-        freezerDoor
-          .getCharacteristic(this.platform.Characteristic.ContactSensorState)
-          .onGet(async () => {
-            const isOpen = await parseDoorByte(2)
-            return isOpen ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
-          })
+      for (const { name, subtype, byteIndex, key } of doors) {
+        if (availableDoors[key]) {
+          showDoor(this.accessory!.getService(name) ?? this.accessory!.addService(this.platform.Service.ContactSensor, name, subtype), name, byteIndex)
+        }
       }
     })()
 
     // Ice Bucket Status helpers
     const parseIceBucketNibble = async (nibbleIndex: 0 | 1): Promise<boolean> => {
-      const r = await this.readErd(ERD_TYPES.ICE_MAKER_BUCKET_STATUS)
+      const r = await this.readErdOrFail(ERD_TYPES.ICE_MAKER_BUCKET_STATUS)
       if (!r || r.length < 2) {
         return false
       }
@@ -519,7 +530,7 @@ export class SmartHQRefrigerator extends deviceBase {
     filterService
       .getCharacteristic(this.platform.Characteristic.FilterChangeIndication)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.AIR_FILTER_STATUS)
+        const r = await this.readErdOrFail(ERD_TYPES.AIR_FILTER_STATUS)
         if (!r) {
           return this.platform.Characteristic.FilterChangeIndication.FILTER_OK
         }
@@ -534,7 +545,7 @@ export class SmartHQRefrigerator extends deviceBase {
     iceMakerService
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.ICE_MAKER_CONTROL)
+        const r = await this.readErdOrFail(ERD_TYPES.ICE_MAKER_CONTROL)
         return r
           ? Number.parseInt(r) !== 0
           : false
@@ -549,7 +560,7 @@ export class SmartHQRefrigerator extends deviceBase {
     turboCoolService
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.TURBO_COOL_STATUS)
+        const r = await this.readErdOrFail(ERD_TYPES.TURBO_COOL_STATUS)
         return r
           ? Number.parseInt(r) !== 0
           : false
@@ -564,7 +575,7 @@ export class SmartHQRefrigerator extends deviceBase {
     turboFreezeService
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        const r = await this.readErd(ERD_TYPES.TURBO_FREEZE_STATUS)
+        const r = await this.readErdOrFail(ERD_TYPES.TURBO_FREEZE_STATUS)
         return r
           ? Number.parseInt(r) !== 0
           : false
@@ -605,7 +616,7 @@ export class SmartHQRefrigerator extends deviceBase {
    * Shared helper: Parse temperature from ERD (works for both HAP and Matter)
    */
   private async parseTemperature(compartment: 'fridge' | 'freezer'): Promise<number | undefined> {
-    const r = await this.readErd(ERD_TYPES.CURRENT_TEMPERATURE)
+    const r = await this.readErdOrFail(ERD_TYPES.CURRENT_TEMPERATURE)
     this.debugLog(`Raw CURRENT_TEMPERATURE ERD response: ${r}`)
 
     const measured = await this.decodeCompartmentTemperature(r, compartment, 'temperature')
@@ -625,7 +636,7 @@ export class SmartHQRefrigerator extends deviceBase {
    * Shared helper: Parse setpoint from ERD
    */
   private async parseSetpoint(compartment: 'fridge' | 'freezer'): Promise<number | undefined> {
-    const r = await this.readErd(ERD_TYPES.TEMPERATURE_SETTING)
+    const r = await this.readErdOrFail(ERD_TYPES.TEMPERATURE_SETTING)
     return this.decodeCompartmentTemperature(r, compartment, 'setpoint')
   }
 
@@ -723,12 +734,12 @@ export class SmartHQRefrigerator extends deviceBase {
       this.SensorUpdateInProgress = true
 
       // Get temperatures
-      const fridgeTemp = await this.parseTemperature('fridge')
-      const freezerTemp = await this.parseTemperature('freezer')
+      const fridgeTemp = await this.parseTemperature('fridge').catch(() => undefined)
+      const freezerTemp = await this.parseTemperature('freezer').catch(() => undefined)
 
       // Get setpoints
-      const fridgeSetpoint = await this.parseSetpoint('fridge')
-      const freezerSetpoint = await this.parseSetpoint('freezer')
+      const fridgeSetpoint = await this.parseSetpoint('fridge').catch(() => undefined)
+      const freezerSetpoint = await this.parseSetpoint('freezer').catch(() => undefined)
 
       // Get door status for alarm cluster
       const doorStatus = await this.readErd(ERD_TYPES.DOOR_STATUS)

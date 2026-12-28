@@ -199,6 +199,7 @@ describe('dehumidifier accessory', () => {
     } as any
     const erds: Record<string, string | undefined> = { '0x7b0b': available }
     vi.spyOn(SmartHQDehumidifier.prototype, 'readErd').mockImplementation(async erd => erds[erd])
+    vi.spyOn(SmartHQDehumidifier.prototype, 'readErdOrFail').mockImplementation(async erd => erds[erd])
     const dhum = new SmartHQDehumidifier(platform, accessory as any, device)
     const writeErd = vi.spyOn(dhum, 'writeErd').mockResolvedValue(undefined)
     return {

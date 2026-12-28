@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: stop the token refresh after a refused login, and say once what to do
 - fix: refuse commands again on a restored tile when its appliance could not be set up
 - fix: never log in again before a restart once SmartHQ has refused the login
+- fix: show no response instead of a default value when any appliance cannot be read
 
 ## v0.11.2 (2026-12-28)
 
