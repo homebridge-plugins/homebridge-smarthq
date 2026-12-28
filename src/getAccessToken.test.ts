@@ -195,6 +195,18 @@ ${csrf}</form></body></html>`
   })
 })
 
+describe('getAccessToken when GE has a problem', () => {
+  it('says so, to tell it from a login which is refused', async () => {
+    routes.set('GET /oauth2/auth', () => ({ status: 200, data: '' }))
+    routes.set('POST /oauth2/g_authenticate', () => ({ status: 503, data: '<html>Service Unavailable</html>' }))
+    const { default: getAccessToken } = await import('./getAccessToken.js')
+
+    await expect(getAccessToken('user@example.com', 'pw')).rejects.toMatchObject({
+      response: { status: 503 },
+    })
+  })
+})
+
 describe('looking up the GE login service', () => {
   beforeEach(() => {
     vi.resetModules()

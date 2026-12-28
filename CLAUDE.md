@@ -29,6 +29,8 @@ Requests to the GE API go through `geApi` (`src/geApi.ts`), which is the only th
 
 Fetches the appliance list from `api.brillion.geappliances.com/v1/`, then `connectWebSocket()` opens a websocket (`/websocket` endpoint) with a `websocket#subscribe` message and a `websocket#ping` keepalive every `KEEPALIVE_TIMEOUT` (30s). Appliance state arrives as ERD updates over this socket. The connection self-heals: socket errors are caught (an unhandled 'error' event would crash the bridge), the keepalive is cleared on close, and the socket reopens with a freshly fetched endpoint after a short delay.
 
+`discoverDevices` gives whether everything is found. If not, `findDevices` calls it again with growing waits (30 seconds to 5 minutes), so everything in it must be safe to run twice: `setUpOnce` keeps an appliance from being set up again. One failing appliance does not stop the others. A login that GE refuses is not repeated, because each one can send a verification code or lock the account.
+
 ### ERDs (`src/settings.ts`)
 
 Appliance state is addressed by ERD codes — hex identifiers like `'0x7003'` mapped in `ERD_TYPES` (name → code) and `ERD_CODES` (inverted). Device classes read/write state through `readErd` / `writeErd` helpers with these codes. When adding appliance features, find the ERD code and add it to `ERD_TYPES` rather than hard-coding hex strings.

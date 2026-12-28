@@ -229,6 +229,10 @@ export const WS_ROUTINE_HOLD_MS = 5 * 60 * 1000
  */
 export const API_TIMEOUT_MS = 20 * 1000
 
+/** The first wait before looking for the appliances again. It doubles each time, up to the longest. */
+export const DISCOVERY_RETRY_MS = 30 * 1000
+export const DISCOVERY_RETRY_MAX_MS = 5 * 60 * 1000
+
 export const ERD_TYPES = {
   APPLIANCE_TYPE: '0x0008' as const,
   CLOCK_FORMAT: '0x0006' as const,

@@ -38,12 +38,24 @@ import { SmartHQWaterHeater } from './devices/waterHeater.js'
 import { SmartHQWaterSoftener } from './devices/waterSoftener.js'
 import { geApi, setGeToken } from './geApi.js'
 import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
-import { API_TIMEOUT_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, wantsWholeDeviceMatter, WS_ROUTINE_HOLD_MS } from './settings.js'
+import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, wantsWholeDeviceMatter, WS_ROUTINE_HOLD_MS } from './settings.js'
 import { SmartHQV2 } from './smarthqV2.js'
 
 const { find, keyBy } = pkg
 
 axios.defaults.timeout = API_TIMEOUT_MS
+
+/**
+ * Whether a login failed because GE could not be reached or had a problem, so
+ * that the same login can work later on.
+ */
+function isConnectionProblem(e: any): boolean {
+  const status = e?.response?.status ?? e?.response?.statusCode
+  if (status !== undefined) {
+    return status >= 500 || status === 408 || status === 429
+  }
+  return Boolean(e?.code || e?.errors?.length || e?.name === 'RPError' || (e?.cause && isConnectionProblem(e.cause)))
+}
 
 /**
  * HomebridgePlatform
@@ -90,6 +102,17 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * freeze a value that is only available over HTTP.
    */
   private readonly erdCache: Map<string, Map<string, string>> = new Map()
+
+  /** Set at shutdown, so that nothing new is started on the way out */
+  private stopped = false
+  private discoveryTimer?: ReturnType<typeof setTimeout>
+  private tokenRefreshTimer?: ReturnType<typeof setTimeout>
+  private signedIn = false
+  /** GE did not accept the username and password, or wants a verification code */
+  private loginRefused = false
+  private webSocketStarted = false
+  /** The appliances which are set up, so that looking again leaves them alone */
+  private readonly alreadySetUp = new Set<string>()
 
   // Websocket lifecycle timers
   private wsKeepAliveTimer?: ReturnType<typeof setInterval>
@@ -153,7 +176,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       log.debug('Executed didFinishLaunching callback')
       // run the method to discover / register your devices as accessories
       try {
-        await this.discoverDevices()
+        await this.findDevices()
       } catch (e: any) {
         await this.errorLog(`Failed to Discover Devices ${JSON.stringify(e.message ?? e)}`)
       }
@@ -168,6 +191,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
 
   /** Cancel the websocket timers and close the connection, on the way out. */
   private shutdown(): void {
+    this.stopped = true
+    clearTimeout(this.discoveryTimer)
+    clearTimeout(this.tokenRefreshTimer)
     if (this.wsKeepAliveTimer) {
       clearInterval(this.wsKeepAliveTimer)
       this.wsKeepAliveTimer = undefined
@@ -318,6 +344,15 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  private async logIn(username: string, password: string, mfaCode?: string): Promise<TokenSet> {
+    try {
+      return await getAccessToken(username, password, this.config.options?.region, mfaCode)
+    } catch (e) {
+      this.loginRefused = !isConnectionProblem(e)
+      throw e
+    }
+  }
+
   async startRefreshTokenLogic() {
     if (!this.tokenSet) {
       throw new Error('Token set is undefined')
@@ -338,7 +373,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
           const { username, password, mfaCode } = this.config.credentials ?? {}
           if (username && password) {
             try {
-              this.tokenSet = await getAccessToken(username, password, this.config.options?.region, mfaCode)
+              this.tokenSet = await this.logIn(username, password, mfaCode)
               await this.saveTokenSet()
               await this.debugSuccessLog('Successfully re-authenticated with credentials')
 
@@ -348,7 +383,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
 
                 // Schedule next refresh
                 if (this.tokenSet.expires_in) {
-                  setTimeout(() => this.scheduleTokenRefresh(), this.tokenRefreshDelayMs(this.tokenSet.expires_in))
+                  this.refreshTokenIn(this.tokenRefreshDelayMs(this.tokenSet.expires_in))
                 }
                 return // Successfully recovered
               }
@@ -377,7 +412,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     setGeToken(this.tokenSet.access_token)
 
     if (this.tokenSet.expires_in) {
-      setTimeout(() => this.scheduleTokenRefresh(), this.tokenRefreshDelayMs(this.tokenSet.expires_in))
+      this.refreshTokenIn(this.tokenRefreshDelayMs(this.tokenSet.expires_in))
     } else {
       throw new Error('Token expiration time is undefined')
     }
@@ -406,11 +441,18 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     return Math.min(Math.max(early, 60 * 1000), MAX_TIMER_MS)
   }
 
+  private refreshTokenIn(delayMs: number): void {
+    clearTimeout(this.tokenRefreshTimer)
+    if (!this.stopped) {
+      this.tokenRefreshTimer = setTimeout(() => this.scheduleTokenRefresh(), delayMs)
+    }
+  }
+
   private scheduleTokenRefresh(): void {
     this.startRefreshTokenLogic().catch(async (e: any) => {
       await this.errorLog(`Scheduled token refresh failed: ${e?.message ?? e}`)
       // Try again in five minutes rather than giving up until the next restart
-      setTimeout(() => this.scheduleTokenRefresh(), 5 * 60 * 1000)
+      this.refreshTokenIn(5 * 60 * 1000)
     })
   }
 
@@ -756,46 +798,90 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  async discoverDevices() {
+  /**
+   * Look for the appliances, and look again later when that fails. After a power
+   * cut the internet can come back minutes after Homebridge.
+   */
+  private async findDevices(attempt = 0): Promise<void> {
+    this.loginRefused = false
+    if (await this.discoverDevices() || this.stopped) {
+      return
+    }
+    if (this.loginRefused) {
+      // Every login can send another verification code, or lock the account
+      await this.errorLog('SmartHQ did not accept the login. Check the plugin settings, then restart Homebridge to try again.')
+      return
+    }
+    const delay = Math.min(DISCOVERY_RETRY_MS * 2 ** attempt, DISCOVERY_RETRY_MAX_MS)
+    await this.warnLog(`Could not get all your appliances from SmartHQ, trying again in ${delay / 1000} seconds`)
+    if (!this.stopped) {
+      this.discoveryTimer = setTimeout(() => this.findDevices(attempt + 1), delay)
+    }
+  }
+
+  /** Get a token, and keep it fresh from then on. Gives whether that worked. */
+  private async signIn(username: string, password: string, mfaCode?: string): Promise<boolean> {
+    // Prefer the refresh token saved from a previous login over a fresh
+    // username/password login — it is faster, and for 2FA accounts it is
+    // the only path that does not need a new verification code
+    let signedInFromCache = false
+    const cachedRefreshToken = this.loadCachedRefreshToken()
+    if (cachedRefreshToken) {
+      try {
+        this.tokenSet = await refreshAccessToken(cachedRefreshToken)
+        signedInFromCache = true
+        await this.debugSuccessLog('Signed in using the saved token from a previous login')
+      } catch (e: any) {
+        await this.debugWarnLog(`Saved token no longer valid (${e.message ?? e}), falling back to username/password login`)
+      }
+    }
+
+    if (!signedInFromCache) {
+      try {
+        this.tokenSet = await this.logIn(username, password, mfaCode)
+      } catch (e: any) {
+        await this.errorLog(`discoverDevices, Failed to get Access Token, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
+        return false // Stop execution if authentication fails
+      }
+    }
+    await this.saveTokenSet()
+
+    try {
+      await this.startRefreshTokenLogic()
+    } catch (e: any) {
+      await this.errorLog(`discoverDevices, Failed to start Refresh Token Logic, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
+      return false // Stop execution if token refresh setup fails
+    }
+    return true
+  }
+
+  /**
+   * Set up every appliance which is not done yet. Gives whether that is all of
+   * them, so whether there is no need to look again.
+   */
+  async discoverDevices(): Promise<boolean> {
+    let complete = true
     try {
       const { username, password, mfaCode } = this.config.credentials ?? {}
       if (!username || !password) {
         throw new Error('Username or password is undefined')
       }
 
-      // Prefer the refresh token saved from a previous login over a fresh
-      // username/password login — it is faster, and for 2FA accounts it is
-      // the only path that does not need a new verification code
-      let signedInFromCache = false
-      const cachedRefreshToken = this.loadCachedRefreshToken()
-      if (cachedRefreshToken) {
-        try {
-          this.tokenSet = await refreshAccessToken(cachedRefreshToken)
-          signedInFromCache = true
-          await this.debugSuccessLog('Signed in using the saved token from a previous login')
-        } catch (e: any) {
-          await this.debugWarnLog(`Saved token no longer valid (${e.message ?? e}), falling back to username/password login`)
-        }
+      this.signedIn ||= await this.signIn(username, password, mfaCode)
+      if (!this.signedIn) {
+        return false
       }
 
-      if (!signedInFromCache) {
-        try {
-          this.tokenSet = await getAccessToken(username, password, this.config.options?.region, mfaCode)
-        } catch (e: any) {
-          await this.errorLog(`discoverDevices, Failed to get Access Token, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
-          return // Stop execution if authentication fails
-        }
-      }
-      await this.saveTokenSet()
-
-      try {
-        await this.startRefreshTokenLogic()
-      } catch (e: any) {
-        await this.errorLog(`discoverDevices, Failed to start Refresh Token Logic, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
-        return // Stop execution if token refresh setup fails
+      // Homebridge can shut down while GE answers
+      if (this.stopped) {
+        return true
       }
 
-      await this.connectWebSocket()
+      // It reconnects by itself, so opening it once is enough
+      if (!this.webSocketStarted) {
+        this.webSocketStarted = true
+        await this.connectWebSocket()
+      }
 
       try {
         const devices = await geApi.get('/appliance')
@@ -816,138 +902,191 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
             Object.assign(device, deviceConfig)
           }
 
-          const [{ data: details }, { data: features }] = await Promise.all([
-            geApi.get(`/appliance/${device.applianceId}`),
-            geApi.get(`/appliance/${device.applianceId}/feature`),
-          ])
-          this.debugLog(`Device: ${JSON.stringify(device)}`)
-
-          // With the plugin's own logging level on Debug only: list what the v2
-          // API publishes for the appliance, to find out what it offers beyond
-          // its ERDs, such as an energy reading (#135). Read once over the web
-          // API, so the v2 websocket stays closed for appliances that don't use it
-          if (this.platformLogging === 'debug' && device.type !== 'Smoker') {
-            await this.logV2Services(device)
-          }
-
-          // The appliance record sometimes arrives without its firmware
-          // version. Falling back to the plugin's own version then made the
-          // firmware shown in Home flip between the two across restarts (#126),
-          // so keep the last real value the appliance did report instead
-          if (!details?.firmware && !device.firmware) {
-            const remembered = this.accessories.find(a => a.context?.device?.applianceId === device.applianceId)?.context?.device?.firmware
-            if (remembered && remembered !== this.version) {
-              details.firmware = remembered
+          // One appliance which fails does not keep the others from starting
+          try {
+            if (!await this.setUpAppliance(userId, device)) {
+              complete = false
             }
+          } catch (e: any) {
+            await this.errorLog(`discoverDevices, Failed to get the data of ${device.nickname ?? device.applianceId}, Error Message: ${e.message ?? e}`)
+            complete = false
           }
-          switch (device.type) {
-            case 'Dishwasher':
-              await this.createSmartHQDishWasher(userId, device, details, features)
-              break
-            // A Fisher & Paykel DishDrawer announces itself as 'FP DishDrawer'
-            // rather than 'Dishwasher'. The string is not documented anywhere
-            // and does not follow GE's own appliance-type enum, which has no
-            // dish drawer at all - it came from an owner's log on a DDD196US
-            // (#120). It gets its own handler rather than sharing the
-            // dishwasher one: it is two independent drawers, its state lives at
-            // different ERDs, and its door polarity is inverted relative to the
-            // GE handler's - see dishDrawer.ts.
-            case 'FP DishDrawer':
-              await this.createSmartHQDishDrawer(userId, device, details, features)
-              break
-            case 'Oven':
-              await this.createSmartHQOven(userId, device, details, features)
-              break
-            case 'Refrigerator':
-              await this.createSmartHQRefrigerator(userId, device, details, features)
-              // If the fridge has a built-in Keurig K-Cup brewer, expose
-              // it as its own HomeKit accessory so Apple Home / Siri can
-              // address it cleanly. Same underlying ERDs, different
-              // accessory UUID.
-              await this.createSmartHQKeurig(userId, device, details, features)
-              break
-            case 'Opal Nugget Ice Maker':
-              await this.createSmartHQIceMaker(userId, device, details, features)
-              break
-            case 'Air Conditioner':
-            case 'Portable AC':
-            case 'Split Air Conditioner':
-            case 'Through Wall AC':
-              await this.createSmartHQAirConditioner(userId, device, details, features)
-              break
-            case 'Hood':
-              await this.createSmartHQHood(userId, device, details, features)
-              break
-            case 'Clothes Washer':
-              await this.createSmartHQClothesWasher(userId, device, details, features)
-              break
-            case 'Clothes Dryer':
-              await this.createSmartHQClothesDryer(userId, device, details, features)
-              break
-            case 'Combination Washer Dryer':
-              await this.createSmartHQCombinationWasherDryer(userId, device, details, features)
-              break
-            case 'Whole Home Water Filter':
-            case 'Home Water Filter': // some filters report their type without the 'Whole' prefix (#10)
-              await this.createSmartHQWaterFilter(userId, device, details, features)
-              break
-            case 'Whole Home Water Softener':
-              await this.createSmartHQWaterSoftener(userId, device, details, features)
-              break
-            case 'Whole Home Water Heater':
-            case 'Water Heater': // the GeoSpring reports its type without the 'Whole Home' prefix (#62)
-              await this.createSmartHQWaterHeater(userId, device, details, features)
-              break
-            case 'Advantium':
-              await this.createSmartHQAdvantium(userId, device, details, features)
-              break
-            case 'Microwave':
-              await this.createSmartHQMicrowave(userId, device, details, features)
-              break
-            case 'Coffee Maker':
-            case 'Coffee Brewer': // the Café brewers (C7CDAASP1/3) report this type (#144, #152)
-            case 'Espresso Maker':
-              await this.createSmartHQCoffeeMaker(userId, device, details, features)
-              break
-            case 'Beverage Center':
-              await this.createSmartHQBeverageCenter(userId, device, details, features)
-              break
-            // AWHL50LD, ADSE50WWT (#124)
-            case 'Dehumidifier':
-              await this.createSmartHQDehumidifier(userId, device, details, features)
-              break
-            // The Profile smoker (P9SBAAS6VBB) is driven over the v2 Digital
-            // Twin API, not ERDs — it publishes nothing usable on v1. See the
-            // note atop smarthqV2.ts for what was measured.
-            case 'Smoker':
-              await this.createSmartHQSmoker(userId, device, details, features)
-              break
-            // A standalone hob. Shown as a read-only "cooktop on" sensor, the
-            // same as a range's cooktop; the status layout was read off a
-            // CHP95362M4SS (#125)
-            case 'Induction Cooktop':
-              await this.createSmartHQCooktop(userId, device, details, features)
-              break
-            default:
-              // ⚠️ Quote the type and include the model. Adding an appliance is
-              // usually just another `case` here, but only if the exact string
-              // the API returned is known - and an unquoted type with trailing
-              // space, or a differently worded one, is impossible to spot in a
-              // pasted log. Naming the model too means a single line from an
-              // owner is enough to add support, instead of a round trip asking
-              // for it (#120).
-              await this.warnLog(`Device Type Not Supported: "${device.type}" (model ${details?.model ?? 'unknown'}). Please report this line so it can be added.`)
-              await this.logUnsupportedApplianceErds(device)
-              break
-          }
-          this.attachEnergy(device)
         }
       } catch (e: any) {
         await this.errorLog(`discoverDevices, Failed to get Devices Data, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
+        // The token may have been withdrawn, so get a new one before looking again
+        if (e?.response?.status === 401 || e?.response?.status === 403) {
+          this.signedIn = false
+        }
+        return false
       }
     } catch (e: any) {
       await this.errorLog(`discoverDevices, No Device Config, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
     }
+    return complete
+  }
+
+  /**
+   * Do something for an appliance only once. When that goes wrong it is not tried
+   * again, as it is not about the connection. Gives whether it is done: `setUp`
+   * gives false when it could not get what it needs from GE.
+   */
+  private async setUpOnce(key: string, setUp: () => Promise<boolean | void>): Promise<boolean> {
+    if (this.stopped || this.alreadySetUp.has(key)) {
+      return true
+    }
+    this.alreadySetUp.add(key)
+    try {
+      if (await setUp() === false) {
+        this.alreadySetUp.delete(key)
+        return false
+      }
+    } catch (e: any) {
+      await this.errorLog(`Failed to set up ${key}, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
+    }
+    return true
+  }
+
+  /** Gives whether there is no need to look for this appliance again */
+  private async setUpAppliance(userId: any, device: any): Promise<boolean> {
+    // A fridge can also have a Keurig, which is an accessory of its own
+    const key = device.applianceId
+    const keurigKey = `${key}-keurig`
+    if (this.alreadySetUp.has(key) && (device.type !== 'Refrigerator' || this.alreadySetUp.has(keurigKey))) {
+      return true
+    }
+
+    const [{ data: details }, { data: features }] = await Promise.all([
+      geApi.get(`/appliance/${device.applianceId}`),
+      geApi.get(`/appliance/${device.applianceId}/feature`),
+    ])
+    this.debugLog(`Device: ${JSON.stringify(device)}`)
+
+    // With the plugin's own logging level on Debug only: list what the v2
+    // API publishes for the appliance, to find out what it offers beyond
+    // its ERDs, such as an energy reading (#135). Read once over the web
+    // API, so the v2 websocket stays closed for appliances that don't use it
+    if (this.platformLogging === 'debug' && device.type !== 'Smoker') {
+      await this.logV2Services(device)
+    }
+
+    // The appliance record sometimes arrives without its firmware
+    // version. Falling back to the plugin's own version then made the
+    // firmware shown in Home flip between the two across restarts (#126),
+    // so keep the last real value the appliance did report instead
+    if (!details?.firmware && !device.firmware) {
+      const remembered = this.accessories.find(a => a.context?.device?.applianceId === device.applianceId)?.context?.device?.firmware
+      if (remembered && remembered !== this.version) {
+        details.firmware = remembered
+      }
+    }
+
+    await this.setUpOnce(key, async () => {
+      switch (device.type) {
+        case 'Dishwasher':
+          await this.createSmartHQDishWasher(userId, device, details, features)
+          break
+        // A Fisher & Paykel DishDrawer announces itself as 'FP DishDrawer'
+        // rather than 'Dishwasher'. The string is not documented anywhere
+        // and does not follow GE's own appliance-type enum, which has no
+        // dish drawer at all - it came from an owner's log on a DDD196US
+        // (#120). It gets its own handler rather than sharing the
+        // dishwasher one: it is two independent drawers, its state lives at
+        // different ERDs, and its door polarity is inverted relative to the
+        // GE handler's - see dishDrawer.ts.
+        case 'FP DishDrawer':
+          await this.createSmartHQDishDrawer(userId, device, details, features)
+          break
+        case 'Oven':
+          await this.createSmartHQOven(userId, device, details, features)
+          break
+        case 'Refrigerator':
+          await this.createSmartHQRefrigerator(userId, device, details, features)
+          break
+        case 'Opal Nugget Ice Maker':
+          await this.createSmartHQIceMaker(userId, device, details, features)
+          break
+        case 'Air Conditioner':
+        case 'Portable AC':
+        case 'Split Air Conditioner':
+        case 'Through Wall AC':
+          await this.createSmartHQAirConditioner(userId, device, details, features)
+          break
+        case 'Hood':
+          await this.createSmartHQHood(userId, device, details, features)
+          break
+        case 'Clothes Washer':
+          await this.createSmartHQClothesWasher(userId, device, details, features)
+          break
+        case 'Clothes Dryer':
+          await this.createSmartHQClothesDryer(userId, device, details, features)
+          break
+        case 'Combination Washer Dryer':
+          await this.createSmartHQCombinationWasherDryer(userId, device, details, features)
+          break
+        case 'Whole Home Water Filter':
+        case 'Home Water Filter': // some filters report their type without the 'Whole' prefix (#10)
+          await this.createSmartHQWaterFilter(userId, device, details, features)
+          break
+        case 'Whole Home Water Softener':
+          await this.createSmartHQWaterSoftener(userId, device, details, features)
+          break
+        case 'Whole Home Water Heater':
+        case 'Water Heater': // the GeoSpring reports its type without the 'Whole Home' prefix (#62)
+          await this.createSmartHQWaterHeater(userId, device, details, features)
+          break
+        case 'Advantium':
+          await this.createSmartHQAdvantium(userId, device, details, features)
+          break
+        case 'Microwave':
+          await this.createSmartHQMicrowave(userId, device, details, features)
+          break
+        case 'Coffee Maker':
+        case 'Coffee Brewer': // the Café brewers (C7CDAASP1/3) report this type (#144, #152)
+        case 'Espresso Maker':
+          await this.createSmartHQCoffeeMaker(userId, device, details, features)
+          break
+        case 'Beverage Center':
+          await this.createSmartHQBeverageCenter(userId, device, details, features)
+          break
+        // AWHL50LD, ADSE50WWT (#124)
+        case 'Dehumidifier':
+          await this.createSmartHQDehumidifier(userId, device, details, features)
+          break
+        // The Profile smoker (P9SBAAS6VBB) is driven over the v2 Digital
+        // Twin API, not ERDs — it publishes nothing usable on v1. See the
+        // note atop smarthqV2.ts for what was measured.
+        case 'Smoker':
+          await this.createSmartHQSmoker(userId, device, details, features)
+          break
+        // A standalone hob. Shown as a read-only "cooktop on" sensor, the
+        // same as a range's cooktop; the status layout was read off a
+        // CHP95362M4SS (#125)
+        case 'Induction Cooktop':
+          await this.createSmartHQCooktop(userId, device, details, features)
+          break
+        default:
+          // ⚠️ Quote the type and include the model. Adding an appliance is
+          // usually just another `case` here, but only if the exact string
+          // the API returned is known - and an unquoted type with trailing
+          // space, or a differently worded one, is impossible to spot in a
+          // pasted log. Naming the model too means a single line from an
+          // owner is enough to add support, instead of a round trip asking
+          // for it (#120).
+          await this.warnLog(`Device Type Not Supported: "${device.type}" (model ${details?.model ?? 'unknown'}). Please report this line so it can be added.`)
+          await this.logUnsupportedApplianceErds(device)
+          break
+      }
+    })
+
+    // If the fridge has a built-in Keurig K-Cup brewer, expose it as its own
+    // HomeKit accessory so Apple Home / Siri can address it cleanly. Same
+    // underlying ERDs, different accessory UUID.
+    const complete = device.type !== 'Refrigerator'
+      || await this.setUpOnce(keurigKey, () => this.createSmartHQKeurig(userId, device, details, features))
+
+    this.attachEnergy(device)
+    return complete
   }
 
   private async createSmartHQDishWasher(userId: any, device: any, details: any, features: any) {
@@ -1278,9 +1417,10 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * publish it as its own HomeKit accessory. Apple Home / Siri can then
    * address it cleanly instead of having the K-Cup switch lost among the
    * fridge's ~15 other services. Detection follows simbaja/ha_gehome:
-   * read HOT_WATER_STATUS (0x1010) and check for a non-NA status byte.
+   * read HOT_WATER_STATUS (0x1010) and check for a non-NA status byte. Gives
+   * whether that check was answered, so whether there is no need to check again.
    */
-  private async createSmartHQKeurig(userId: any, device: any, details: any, features: any) {
+  private async createSmartHQKeurig(userId: any, device: any, details: any, features: any): Promise<boolean> {
     // `configDeviceName` is written by the device picker in the custom UI and was
     // read by nothing, so renaming a device there had no effect at all. Resolve it
     // once here, falling back to the appliance's own nickname.
@@ -1295,6 +1435,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
 
     let hasKeurig: boolean
     let probeFailed = false
+    let checkAgain = false
     if (deviceData.keurig === false) {
       hasKeurig = false
     } else if (deviceData.keurig === true) {
@@ -1316,6 +1457,8 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
         // device the owner had to place and automate again.
         probeFailed = true
         hasKeurig = false
+        // A 400 is an answer: the fridge does not have it
+        checkAgain = !deviceData.hide_device && e?.response?.status !== 400
       }
     }
 
@@ -1351,6 +1494,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
       this.accessories.push(accessory)
     }
+    return !checkAgain
   }
 
   private async createSmartHQAirConditioner(userId: any, device: any, details: any, features: any) {

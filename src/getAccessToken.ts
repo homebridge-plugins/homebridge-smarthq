@@ -209,7 +209,7 @@ export default async function getAccessToken(username: string, password: string,
           }
           throw new Error('MFA skip failed')
         } catch (e) {
-          throw new Error(`MFA handling failed: ${(e as Error).message}`)
+          throw new Error(`MFA handling failed: ${(e as Error).message}`, { cause: e })
         }
       }
 
@@ -340,7 +340,7 @@ export default async function getAccessToken(username: string, password: string,
           }
           throw new Error('Terms acceptance failed')
         } catch (e) {
-          throw new Error(`Terms handling failed: ${(e as Error).message}`)
+          throw new Error(`Terms handling failed: ${(e as Error).message}`, { cause: e })
         }
       }
 
@@ -528,6 +528,13 @@ export default async function getAccessToken(username: string, password: string,
       throw new Error(`Authentication failed: No authorization code received and no known intermediate page detected${pageDetails
         ? ` (${pageDetails})`
         : ''}`)
+    }
+
+    // Not a no, but a problem at GE, so the platform may try again
+    if (finalAuthResponse.status >= 500) {
+      throw Object.assign(new Error(`Authentication failed: GE answered with status ${finalAuthResponse.status}`), {
+        response: { status: finalAuthResponse.status },
+      })
     }
 
     // If we have HTML in the response, try to handle it
