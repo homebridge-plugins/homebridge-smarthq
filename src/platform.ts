@@ -961,6 +961,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       }
     } catch (e: any) {
       await this.errorLog(`Failed to set up ${key}, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)
+      if (restored) {
+        showNoResponse(this.hap, restored)
+      }
     }
     return true
   }

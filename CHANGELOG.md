@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show no response instead of off when the state of an oven or cooktop cannot be read
 - fix: keep the tiles of an oven when it cannot be read at the start
 - fix: stop the token refresh after a refused login, and say once what to do
+- fix: refuse commands again on a restored tile when its appliance could not be set up
 
 ## v0.11.2 (2026-12-28)
 

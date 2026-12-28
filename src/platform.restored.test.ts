@@ -111,4 +111,18 @@ describe('a restored tile', () => {
 
     await expect(power(keurig).handleGetRequest()).rejects.toBe(NO_RESPONSE)
   })
+
+  it('says No Response and refuses commands again when its appliance could not be set up', async () => {
+    const oven = restore('oven')
+    answers.set('/appliance', {
+      items: [
+        { applianceId: 'oven', type: 'Oven' },
+      ],
+    })
+    platform.createSmartHQOven.mockRejectedValue(new Error('unexpected answer'))
+    await platform.findDevices()
+
+    await expect(power(oven).handleGetRequest()).rejects.toBe(NO_RESPONSE)
+    await expect(power(oven).handleSetRequest(true)).rejects.toBe(NO_RESPONSE)
+  })
 })
