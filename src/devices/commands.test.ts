@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HomebridgeAPI } from '../../node_modules/homebridge/dist/api.js'
 import { geApi } from '../geApi.js'
-import { ERD_TYPES } from '../settings.js'
+import { ERD_TYPES, normaliseErd } from '../settings.js'
+import { SmartHQAirConditioner } from './airConditioner.js'
 import { SmartHQClothesDryer } from './clothesDryer.js'
 import { SmartHQClothesWasher } from './clothesWasher.js'
 import { SmartHQCoffeeMaker } from './coffeeMaker.js'
@@ -77,7 +78,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function characteristicOf(Device: any, serviceName: string, characteristicName: string, options = {}, earlierRun?: (accessory: any, api: any) => void) {
+async function controlOf(Device: any, options = {}, earlierRun?: (accessory: any, api: any) => void) {
   const api: any = new HomebridgeAPI()
   const accessory = new api.platformAccessory('Appliance', api.hap.uuid.generate('appliance'))
   const device = { applianceId: 'appliance', nickname: 'Appliance', ...options }
@@ -107,6 +108,11 @@ async function characteristicOf(Device: any, serviceName: string, characteristic
   }, accessory, device)
   running.push(control)
   await vi.advanceTimersByTimeAsync(10)
+  return { accessory, api }
+}
+
+async function characteristicOf(Device: any, serviceName: string, characteristicName: string, options = {}, earlierRun?: (accessory: any, api: any) => void) {
+  const { accessory, api } = await controlOf(Device, options, earlierRun)
   return accessory.getService(serviceName).getCharacteristic(api.hap.Characteristic[characteristicName])
 }
 
@@ -707,5 +713,77 @@ describe('the door tile of a fridge from an earlier run', () => {
     const door = await characteristicOf(SmartHQRefrigerator, 'Freezer Door', 'ContactSensorState', {}, withDoor)
 
     await expect(door.handleGetRequest()).resolves.toBe(0)
+  })
+})
+
+/** Node ends Homebridge when nobody handles an error, for example in a timer */
+describe('an appliance which cannot be reached', () => {
+  const unhandled = vi.fn()
+
+  beforeEach(() => {
+    unhandled.mockReset()
+    process.on('unhandledRejection', unhandled)
+  })
+
+  afterEach(() => {
+    process.off('unhandledRejection', unhandled)
+  })
+
+  it.each([
+    [SmartHQAirConditioner],
+    [SmartHQClothesDryer],
+    [SmartHQClothesWasher],
+    [SmartHQCoffeeMaker],
+    [SmartHQCombinationWasherDryer],
+    [SmartHQCooktop],
+    [SmartHQDehumidifier],
+    [SmartHQDishDrawer],
+    [SmartHQDishWasher],
+    [SmartHQHood],
+    [SmartHQIceMaker],
+    [SmartHQKeurig],
+    [SmartHQOven],
+    [SmartHQRefrigerator],
+    [SmartHQWaterFilter],
+    [SmartHQWaterHeater],
+  ])('does not end Homebridge from a timer or a message, for %o', async (Device) => {
+    const down = new Error('GE is down')
+    vi.mocked(geApi.post).mockRejectedValue(down)
+    const options = { showRunningSwitch: true, showSmartDrySwitch: true, showBakeSwitch: true }
+
+    // Over the limit, so the ice maker is turned off by the plugin
+    erds[ERD_TYPES.OIM_PRODUCTION] = '20'
+
+    // Once with an answer at the start, and once without
+    for (const reachableAtFirst of [true, false]) {
+      vi.mocked(geApi.get).mockImplementation(readable)
+      if (!reachableAtFirst) {
+        vi.mocked(geApi.get).mockRejectedValue(down)
+      }
+      await controlOf(Device, options, (accessory: any) => {
+        // Off by HomeKit, with a vacation which ran out
+        accessory.context.WaterHeater = {
+          keepOff: true,
+          vacationEndsAt: Date.now(),
+        }
+      })
+      const control = running.at(-1)
+      await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+      vi.mocked(geApi.get).mockRejectedValue(down)
+
+      for (const erd of new Set(Object.values(ERD_TYPES))) {
+        control.onErdUpdate(normaliseErd(erd), '01')
+        // The value is already gone again when it is read
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
+    }
+    vi.useRealTimers()
+    await new Promise(resolve => setTimeout(resolve, 5))
+
+    expect(unhandled).not.toHaveBeenCalled()
+    if (Device === SmartHQIceMaker || Device === SmartHQWaterHeater) {
+      expect(geApi.post).toHaveBeenCalled()
+    }
   })
 })
