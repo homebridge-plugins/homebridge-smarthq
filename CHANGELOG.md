@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: keep the tiles of an oven when it cannot be read at the start
 - fix: stop the token refresh after a refused login, and say once what to do
 - fix: refuse commands again on a restored tile when its appliance could not be set up
+- fix: never log in again before a restart once SmartHQ has refused the login
 
 ## v0.11.2 (2026-12-28)
 

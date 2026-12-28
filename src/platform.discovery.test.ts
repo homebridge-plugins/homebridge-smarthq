@@ -179,6 +179,18 @@ describe('looking for the appliances', () => {
       expect(told('No authorization code received')).toBe(1)
     })
 
+    it('does not log in again when the search for the appliances was refused before', async () => {
+      vi.mocked(getAccessToken).mockRejectedValue(new Error('Authentication failed: No authorization code received'))
+      answers.set('/appliance', answer(401))
+      platform.loadCachedRefreshToken = () => undefined
+      await platform.findDevices()
+
+      await vi.advanceTimersByTimeAsync(48 * HOUR)
+
+      expect(getAccessToken).toHaveBeenCalledTimes(1)
+      expect(told('SmartHQ did not accept the login')).toBe(1)
+    })
+
     it('keeps trying while GE cannot be reached', async () => {
       vi.mocked(getAccessToken).mockRejectedValueOnce(unreachable()).mockRejectedValueOnce(unreachable())
 

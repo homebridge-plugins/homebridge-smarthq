@@ -352,7 +352,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * login can send another verification code, or lock the account.
    */
   private async logIn(username: string, password: string, mfaCode?: string): Promise<TokenSet> {
-    this.loginRefused = false
+    if (this.loginRefused) {
+      throw new Error('the login was refused before, so this waits for a restart of Homebridge')
+    }
     try {
       return await getAccessToken(username, password, this.config.options?.region, mfaCode)
     } catch (e) {
