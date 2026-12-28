@@ -14,22 +14,37 @@ const { keyBy, mapValues } = pkg
 // failures (#7, #73)
 custom.setHttpOptionsDefaults({ timeout: 15000 })
 
-const oidcClient = Issuer.discover('https://accounts.brillion.geappliances.com/').then(
-  geData =>
-    new geData.Client({
-      client_id: OAUTH2_CLIENT_ID,
-      client_secret: OAUTH2_CLIENT_SECRET,
-      response_types: ['code'],
-    }),
-)
+async function discoverClient() {
+  const geData = await Issuer.discover('https://accounts.brillion.geappliances.com/')
+  return new geData.Client({
+    client_id: OAUTH2_CLIENT_ID,
+    client_secret: OAUTH2_CLIENT_SECRET,
+    response_types: ['code'],
+  })
+}
+
+let oidcClient: ReturnType<typeof discoverClient> | undefined
+
+/**
+ * Looked up at the first login, not when this file is loaded: that asked GE even
+ * without a login in the config, and a failure there could end the process. A
+ * lookup which failed is not kept, so the next login asks again.
+ */
+function getClient() {
+  oidcClient ??= discoverClient().catch((e) => {
+    oidcClient = undefined
+    throw e
+  })
+  return oidcClient
+}
 
 export async function refreshAccessToken(refresh_token: string) {
-  const client = await oidcClient
+  const client = await getClient()
   return client.grant({ refresh_token, grant_type: 'refresh_token' })
 }
 
 export default async function getAccessToken(username: string, password: string, region?: string, mfaCode?: string) {
-  const client = await oidcClient
+  const client = await getClient()
 
   // Guards the 2FA challenge handler below: a code is submitted at most once
   // per login attempt, so a wrong/expired code cannot loop forever

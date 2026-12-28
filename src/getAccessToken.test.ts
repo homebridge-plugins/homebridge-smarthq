@@ -1,3 +1,4 @@
+import { Issuer } from 'openid-client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { grant, requests, routes } = vi.hoisted(() => ({
@@ -191,5 +192,35 @@ ${csrf}</form></body></html>`
       connected_terms: 'on',
     })
     expect(grant).toHaveBeenCalledWith(expect.objectContaining({ code: 'auth-code' }))
+  })
+})
+
+describe('looking up the GE login service', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.mocked(Issuer.discover).mockClear()
+  })
+
+  it('asks nothing until there is a login', async () => {
+    await import('./getAccessToken.js')
+
+    expect(Issuer.discover).not.toHaveBeenCalled()
+  })
+
+  it('asks once for several logins', async () => {
+    const { refreshAccessToken } = await import('./getAccessToken.js')
+
+    await refreshAccessToken('saved')
+    await refreshAccessToken('saved')
+
+    expect(Issuer.discover).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again at the next login after a failure', async () => {
+    vi.mocked(Issuer.discover).mockRejectedValueOnce(new Error('getaddrinfo ENOTFOUND'))
+    const { refreshAccessToken } = await import('./getAccessToken.js')
+
+    await expect(refreshAccessToken('saved')).rejects.toThrow('ENOTFOUND')
+    await expect(refreshAccessToken('saved')).resolves.toMatchObject({ access_token: 'token' })
   })
 })
