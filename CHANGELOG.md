@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: send the ge access token only to ge, and not to the homekit controller notification service
 - fix: look for the appliances again when ge could not be reached, and skip only the one that fails
 - fix: show no response on restored tiles until their appliance is found
+- fix: keep trying to start the smoker, and show no response until its state is known
 
 ## v0.11.2 (2026-12-28)
 

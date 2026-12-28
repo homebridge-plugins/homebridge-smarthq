@@ -67,6 +67,7 @@ export class SmartHQV2 {
   private clientClass?: SmartHQClientClass
   private connecting?: Promise<void>
   private connected = false
+  private listening = false
 
   /** v1 applianceId (the smoker's `updId`) -> v2 deviceId */
   private deviceIdByApplianceId = new Map<string, string>()
@@ -170,6 +171,41 @@ export class SmartHQV2 {
     }
   }
 
+  /** Pass on what the client reports. Only once, as a failed connect is tried again. */
+  private listen(client: SmartHQClient): void {
+    if (this.listening) {
+      return
+    }
+    this.listening = true
+    client.on('service_update', (message: ServiceMessage) => {
+      const forDevice = this.listeners.get(message.deviceId)
+      if (!forDevice) {
+        return
+      }
+      for (const listener of forDevice) {
+        try {
+          listener(message)
+        } catch (error: any) {
+          void this.platform.debugLog(`v2 service_update listener failed: ${error?.message ?? error}`)
+        }
+      }
+    })
+
+    client.on('connected', () => {
+      this.connected = true
+      void this.platform.debugLog('v2 websocket connected')
+    })
+
+    client.on('disconnected', () => {
+      this.connected = false
+      void this.platform.debugLog('v2 websocket disconnected')
+    })
+
+    client.on('error', (error: any) => {
+      void this.platform.debugLog(`v2 websocket error: ${error?.message ?? error}`)
+    })
+  }
+
   /**
    * Open the v2 websocket, at most once. Safe to await from several devices.
    */
@@ -184,35 +220,23 @@ export class SmartHQV2 {
     this.connecting = (async () => {
       const client = await this.getClient()
 
-      client.on('service_update', (message: ServiceMessage) => {
-        const forDevice = this.listeners.get(message.deviceId)
-        if (!forDevice) {
-          return
-        }
-        for (const listener of forDevice) {
-          try {
-            listener(message)
-          } catch (error: any) {
-            void this.platform.debugLog(`v2 service_update listener failed: ${error?.message ?? error}`)
-          }
-        }
-      })
+      this.listen(client)
 
-      client.on('connected', () => {
-        this.connected = true
-        void this.platform.debugLog('v2 websocket connected')
-      })
-
-      client.on('disconnected', () => {
-        this.connected = false
-        void this.platform.debugLog('v2 websocket disconnected')
-      })
-
-      client.on('error', (error: any) => {
-        void this.platform.debugLog(`v2 websocket error: ${error?.message ?? error}`)
-      })
-
-      await client.connect()
+      // The library does not throw when it cannot start the websocket, it only
+      // reports an error
+      let failure: any
+      const onError = (error: any) => {
+        failure = error
+      }
+      client.on('error', onError)
+      try {
+        await client.connect()
+      } finally {
+        client.off('error', onError)
+      }
+      if (failure) {
+        throw failure
+      }
       this.connected = true
     })()
 

@@ -8,6 +8,8 @@ import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext } from '../settings.js'
 import type { V2Service } from '../smarthqV2.js'
 
+import { noResponse } from '../no-response.js'
+import { DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS } from '../settings.js'
 import { deviceBase } from './device.js'
 
 /**
@@ -146,12 +148,15 @@ export class SmartHQSmoker extends deviceBase {
   private deviceId?: string
   private unsubscribe?: () => void
   private revertTimer?: ReturnType<typeof setTimeout>
+  private startTimer?: ReturnType<typeof setTimeout>
+  private stopped = false
 
   private thermostatService?: Service
 
   /** Last real readings, held across a failed fetch. */
   private probeTempC?: number
   private setpointC?: number
+  private stateKnown = false
   private cooking = false
   private smoking = false
   private activeMode?: string
@@ -184,7 +189,7 @@ export class SmartHQSmoker extends deviceBase {
     thermostat
       .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
       .setProps({ minValue: HK_TEMP_MIN_C, maxValue: HK_TEMP_MAX_C })
-      .onGet(() => clampToHomeKitCelsius(this.probeTempC ?? 0))
+      .onGet(() => this.whenKnown(clampToHomeKitCelsius(this.probeTempC ?? 0)))
 
     // Only Off and Heat are offered: a smoker has no cooling mode to pretend at,
     // and leaving Cool/Auto in the list would put states on the tile that the
@@ -197,7 +202,7 @@ export class SmartHQSmoker extends deviceBase {
           this.platform.Characteristic.CurrentHeatingCoolingState.HEAT,
         ],
       })
-      .onGet(() => this.heatingState())
+      .onGet(() => this.whenKnown(this.heatingState()))
 
     thermostat
       .getCharacteristic(this.platform.Characteristic.TargetHeatingCoolingState)
@@ -207,13 +212,13 @@ export class SmartHQSmoker extends deviceBase {
           this.platform.Characteristic.TargetHeatingCoolingState.HEAT,
         ],
       })
-      .onGet(() => this.heatingState())
+      .onGet(() => this.whenKnown(this.heatingState()))
       .onSet(() => this.revertWrite())
 
     thermostat
       .getCharacteristic(this.platform.Characteristic.TargetTemperature)
       .setProps({ minValue: HK_TARGET_MIN_C, maxValue: HK_TARGET_MAX_C, minStep: 0.5 })
-      .onGet(() => clampToHomeKitTarget(this.setpointC ?? HK_TARGET_MIN_C))
+      .onGet(() => this.whenKnown(clampToHomeKitTarget(this.setpointC ?? HK_TARGET_MIN_C)))
       .onSet(() => this.revertWrite())
 
     thermostat
@@ -222,9 +227,7 @@ export class SmartHQSmoker extends deviceBase {
 
     thermostat.setPrimaryService(true)
 
-    this.start().catch(async (error: any) => {
-      await this.errorLog(`Smoker failed to start: ${error?.message ?? error}`)
-    })
+    void this.keepStarting()
   }
 
   /**
@@ -254,6 +257,14 @@ export class SmartHQSmoker extends deviceBase {
     }
   }
 
+  /** Before the first reading there is nothing to show: a smoker which is on would look off */
+  private whenKnown(value: CharacteristicValue): CharacteristicValue {
+    if (!this.stateKnown) {
+      throw noResponse(this.hap)
+    }
+    return value
+  }
+
   private heatingState(): CharacteristicValue {
     return this.cooking
       ? this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
@@ -270,6 +281,20 @@ export class SmartHQSmoker extends deviceBase {
     // Held so shutdown can cancel it - otherwise it publishes into an accessory
     // that is already being torn down
     this.revertTimer = setTimeout(() => this.publish(), 100)
+  }
+
+  /** Start, and try again later when that fails: GE may not be reachable yet */
+  private async keepStarting(attempt = 0): Promise<void> {
+    try {
+      await this.start()
+    } catch (error: any) {
+      if (this.stopped) {
+        return
+      }
+      const delay = Math.min(DISCOVERY_RETRY_MS * 2 ** attempt, DISCOVERY_RETRY_MAX_MS)
+      this.startTimer = setTimeout(() => this.keepStarting(attempt + 1), delay)
+      await this.warnLog(`Smoker failed to start: ${error?.message ?? error}, trying again in ${delay / 1000} seconds`)
+    }
   }
 
   /**
@@ -294,6 +319,9 @@ export class SmartHQSmoker extends deviceBase {
     await this.refreshAll()
 
     await this.platform.v2.connect()
+    if (this.stopped) {
+      return
+    }
     this.unsubscribe = this.platform.v2.onServiceUpdate(this.deviceId, (message) => {
       this.applyService({
         serviceId: message.serviceId,
@@ -314,15 +342,12 @@ export class SmartHQSmoker extends deviceBase {
     if (!this.deviceId) {
       return
     }
-    try {
-      const services = await this.platform.v2.getServices(this.deviceId)
-      for (const service of services) {
-        this.applyService(service)
-      }
-      this.publish()
-    } catch (error: any) {
-      await this.warnLog(`Smoker could not read its v2 state: ${error?.message ?? error}`)
+    const services = await this.platform.v2.getServices(this.deviceId)
+    for (const service of services) {
+      this.applyService(service)
     }
+    this.stateKnown = true
+    this.publish()
   }
 
   /**
@@ -418,6 +443,8 @@ export class SmartHQSmoker extends deviceBase {
    * never called. The v2 websocket itself is shared, and the platform closes it.
    */
   public shutdown(): void {
+    this.stopped = true
+    clearTimeout(this.startTimer)
     this.unsubscribe?.()
     this.unsubscribe = undefined
     clearTimeout(this.revertTimer)

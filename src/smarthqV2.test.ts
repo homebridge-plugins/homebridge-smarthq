@@ -96,3 +96,26 @@ describe('borrowing the plugin token for v2', () => {
     await expect((v2 as any).getClient()).rejects.toThrow(/every other appliance is unaffected/)
   })
 })
+
+/** The library reports a websocket it could not start as an event, and does not throw */
+describe('opening the v2 websocket', () => {
+  it('fails when the library could not start it, so that it can be tried again', async () => {
+    const { EventEmitter } = await import('node:events')
+    const client: any = new EventEmitter()
+    client.connect = vi.fn(async () => {}).mockImplementationOnce(async () => {
+      client.emit('error', new Error('WebSocket connection failed'))
+    })
+    const v2: any = new SmartHQV2({
+      debugLog: vi.fn(),
+    } as any)
+    v2.getClient = async () => client
+
+    await expect(v2.connect()).rejects.toThrow('WebSocket connection failed')
+    await expect(v2.connect()).resolves.toBeUndefined()
+
+    const listener = vi.fn()
+    v2.onServiceUpdate('smoker', listener)
+    client.emit('service_update', { deviceId: 'smoker' })
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+})

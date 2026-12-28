@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
+/* eslint-disable antfu/no-import-dist, antfu/no-import-node-modules-by-path --
+   Homebridge does not export the class which gives a plugin its accessories, and
+   these tests need the real ones. */
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { HomebridgeAPI } from '../../node_modules/homebridge/dist/api.js'
 import { cavitySetpointCelsius, clampToHomeKitCelsius, clampToHomeKitTarget, readCelsius, SmartHQSmoker } from './smoker.js'
 
 /**
@@ -204,5 +208,93 @@ describe('shutting a smoker down', () => {
 
   it('does not fall over when there was never a subscription', () => {
     expect(() => makeSmoker().shutdown()).not.toThrow()
+  })
+})
+
+/**
+ * The smoker started once. When GE could not be reached at that moment it had no
+ * live data until Homebridge was restarted, and showed off while it was on.
+ */
+describe('starting a smoker', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function makeSmoker(v2: Record<string, unknown>) {
+    vi.useFakeTimers()
+    const api: any = new HomebridgeAPI()
+    const accessory = new api.platformAccessory('Smoker', api.hap.uuid.generate('smoker'))
+    const device: any = { applianceId: 'smoker', nickname: 'Smoker' }
+    accessory.context = { device }
+    const smoker = new SmartHQSmoker({
+      api,
+      log: {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+      },
+      config: {},
+      Service: api.hap.Service,
+      Characteristic: api.hap.Characteristic,
+      v2: {
+        resolveDeviceId: vi.fn(async () => 'v2-smoker'),
+        getServices: vi.fn(async () => [
+          {
+            serviceId: '1',
+            serviceType: 'cloud.smarthq.service.cooking.state.v1',
+            domainType: 'cloud.smarthq.domain.cooking',
+            state: { runStatus: 'cloud.smarthq.type.runstatus.active' },
+          },
+        ]),
+        connect: vi.fn(async () => {}),
+        onServiceUpdate: vi.fn(() => () => {}),
+        ...v2,
+      },
+    } as any, accessory, device)
+    const state = accessory.getService(api.hap.Service.Thermostat).getCharacteristic(api.hap.Characteristic.CurrentHeatingCoolingState)
+    return { smoker, state }
+  }
+
+  it.each([
+    'resolveDeviceId',
+    'getServices',
+    'connect',
+  ])('tries again when %s fails', async (step) => {
+    const failing = vi.fn().mockRejectedValue(new Error('GE is down'))
+    const { smoker } = makeSmoker({ [step]: failing })
+    const onServiceUpdate = (smoker.platform.v2 as any).onServiceUpdate
+    await vi.advanceTimersByTimeAsync(89 * 1000)
+    expect(failing).toHaveBeenCalledTimes(2)
+    expect(onServiceUpdate).not.toHaveBeenCalled()
+
+    failing.mockResolvedValue(step === 'getServices'
+      ? []
+      : 'v2-smoker')
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+
+    expect(failing).toHaveBeenCalledTimes(3)
+    expect(onServiceUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows No Response instead of off until its state is known', async () => {
+    const { state } = makeSmoker({
+      resolveDeviceId: vi.fn(async () => 'v2-smoker').mockRejectedValueOnce(new Error('GE is down')),
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(state.handleGetRequest()).rejects.toBe(-70402)
+
+    await vi.advanceTimersByTimeAsync(30 * 1000)
+    await expect(state.handleGetRequest()).resolves.toBe(1)
+  })
+
+  it('does not try again after a shutdown', async () => {
+    const resolveDeviceId = vi.fn().mockRejectedValue(new Error('GE is down'))
+    const { smoker } = makeSmoker({ resolveDeviceId })
+    await vi.advanceTimersByTimeAsync(0)
+    smoker.shutdown()
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+
+    expect(resolveDeviceId).toHaveBeenCalledTimes(1)
   })
 })
