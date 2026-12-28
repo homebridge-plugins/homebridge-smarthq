@@ -38,6 +38,7 @@ import { SmartHQWaterHeater } from './devices/waterHeater.js'
 import { SmartHQWaterSoftener } from './devices/waterSoftener.js'
 import { geApi, setGeToken } from './geApi.js'
 import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
+import { endNoResponse, showNoResponse } from './no-response.js'
 import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, wantsWholeDeviceMatter, WS_ROUTINE_HOLD_MS } from './settings.js'
 import { SmartHQV2 } from './smarthqV2.js'
 
@@ -235,6 +236,8 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
 
   configureAccessory(accessory: PlatformAccessory) {
     this.infoLog(`Loading accessory from cache: ${accessory.displayName}`)
+
+    showNoResponse(this.hap, accessory)
 
     // add the restored accessory to the accessories cache so we can track if it has already been registered
     this.accessories.push(accessory as PlatformAccessory<SmartHqContext>)
@@ -929,16 +932,25 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
   /**
    * Do something for an appliance only once. When that goes wrong it is not tried
    * again, as it is not about the connection. Gives whether it is done: `setUp`
-   * gives false when it could not get what it needs from GE.
+   * gives false when it could not get what it needs from GE. The key is also what
+   * the UUID of the accessory is made from.
    */
   private async setUpOnce(key: string, setUp: () => Promise<boolean | void>): Promise<boolean> {
     if (this.stopped || this.alreadySetUp.has(key)) {
       return true
     }
     this.alreadySetUp.add(key)
+    const uuid = this.api.hap.uuid.generate(key)
+    const restored = this.accessories.find(accessory => accessory.UUID === uuid)
+    if (restored) {
+      endNoResponse(this.hap, restored)
+    }
     try {
       if (await setUp() === false) {
         this.alreadySetUp.delete(key)
+        if (restored) {
+          showNoResponse(this.hap, restored)
+        }
         return false
       }
     } catch (e: any) {

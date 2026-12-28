@@ -61,7 +61,7 @@ describe('looking for the appliances', () => {
       ],
       [
         '/appliance/fridge/erd/0x1010',
-        { value: '020000BEFFFFFF' },
+        { value: 'FF0000BEFFFFFF' },
       ],
     ])
     vi.mocked(geApi.get).mockReset().mockImplementation(async (url: string) => {
