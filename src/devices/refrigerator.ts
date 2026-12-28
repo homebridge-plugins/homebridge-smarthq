@@ -960,7 +960,8 @@ export class SmartHQRefrigerator extends deviceBase {
       const raw = readings.doorStatus.replace(/^0x/i, '')
       const doorAt = (byteIndex: number) => {
         const byte = raw.slice(byteIndex * 2, byteIndex * 2 + 2)
-        if (byte === '') {
+        // FF is a door this fridge does not have
+        if (byte === '' || byte.toUpperCase() === 'FF') {
           return undefined
         }
         return Number.parseInt(byte, 16) !== 0

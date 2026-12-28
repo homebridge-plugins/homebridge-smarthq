@@ -713,6 +713,10 @@ describe('the door tile of a fridge from an earlier run', () => {
     const door = await characteristicOf(SmartHQRefrigerator, 'Freezer Door', 'ContactSensorState', {}, withDoor)
 
     await expect(door.handleGetRequest()).resolves.toBe(0)
+
+    // Neither from the regular refresh
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+    expect(door.value).toBe(0)
   })
 })
 
