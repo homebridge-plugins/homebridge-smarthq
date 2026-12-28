@@ -102,8 +102,9 @@ describe('smartHQPlatform Authentication Error Handling', () => {
       expect.stringContaining('discoverDevices, Failed to get Access Token, Error Message: Invalid URL'),
     )
 
-    // Verify execution stopped (no further errors logged)
-    expect(errorLogSpy).toHaveBeenCalledTimes(1)
+    // Verify execution stopped (only what the user has to do is logged as well)
+    expect(errorLogSpy).toHaveBeenCalledWith(expect.stringContaining('SmartHQ did not accept the login'))
+    expect(errorLogSpy).toHaveBeenCalledTimes(2)
   })
 
   it('should handle missing credentials gracefully', async () => {

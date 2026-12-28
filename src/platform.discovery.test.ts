@@ -3,7 +3,7 @@ import type { API, Logging, PlatformConfig } from 'homebridge'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { geApi } from './geApi.js'
-import getAccessToken from './getAccessToken.js'
+import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
 import { SmartHQPlatform } from './platform.js'
 
 vi.mock('./getAccessToken.js', () => ({
@@ -153,6 +153,40 @@ describe('looking for the appliances', () => {
 
     expect(getAccessToken).toHaveBeenCalledTimes(1)
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining('SmartHQ did not accept the login'))
+  })
+
+  describe('when the saved token ends later on', () => {
+    const HOUR = 60 * 60 * 1000
+    const told = (text: string) => vi.mocked(log.error).mock.calls.filter(([line]) => String(line).includes(text)).length
+
+    beforeEach(async () => {
+      await start()
+      vi.mocked(getAccessToken).mockClear()
+      vi.mocked(refreshAccessToken).mockRejectedValue(new Error('invalid_grant (Invalid refresh token)'))
+    })
+
+    afterEach(() => {
+      vi.mocked(refreshAccessToken).mockReset().mockResolvedValue({ access_token: 'token', refresh_token: 'refresh', expires_in: 86400 } as any)
+    })
+
+    it('logs in once when GE refuses that, and says once what to do', async () => {
+      vi.mocked(getAccessToken).mockRejectedValue(new Error('Authentication failed: No authorization code received'))
+
+      await vi.advanceTimersByTimeAsync(48 * HOUR)
+
+      expect(getAccessToken).toHaveBeenCalledTimes(1)
+      expect(told('SmartHQ did not accept the login')).toBe(1)
+      expect(told('No authorization code received')).toBe(1)
+    })
+
+    it('keeps trying while GE cannot be reached', async () => {
+      vi.mocked(getAccessToken).mockRejectedValueOnce(unreachable()).mockRejectedValueOnce(unreachable())
+
+      await vi.advanceTimersByTimeAsync(24 * HOUR)
+
+      expect(getAccessToken).toHaveBeenCalledTimes(3)
+      expect(told('SmartHQ did not accept the login')).toBe(0)
+    })
   })
 
   it('sets up the other appliances when one fails, and looks again for only that one', async () => {

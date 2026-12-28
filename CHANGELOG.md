@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: report it in homekit when a command does not reach an appliance, such as turning an oven off
 - fix: show no response instead of off when the state of an oven or cooktop cannot be read
 - fix: keep the tiles of an oven when it cannot be read at the start
+- fix: stop the token refresh after a refused login, and say once what to do
 
 ## v0.11.2 (2026-12-28)
 

@@ -347,11 +347,19 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  /**
+   * ⚠️ After 'loginRefused' nothing may log in again until the next restart: every
+   * login can send another verification code, or lock the account.
+   */
   private async logIn(username: string, password: string, mfaCode?: string): Promise<TokenSet> {
+    this.loginRefused = false
     try {
       return await getAccessToken(username, password, this.config.options?.region, mfaCode)
     } catch (e) {
       this.loginRefused = !isConnectionProblem(e)
+      if (this.loginRefused) {
+        await this.errorLog('SmartHQ did not accept the login. Check the username, password and verification code in the plugin settings, then restart Homebridge to try again.')
+      }
       throw e
     }
   }
@@ -392,8 +400,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
               }
             } catch (reAuthError: any) {
               await this.errorLog(`Failed to re-authenticate: ${reAuthError.message ?? reAuthError}`)
-              await this.errorLog('Please verify your SmartHQ credentials are correct in the Homebridge config')
-              await this.errorLog('You may need to log in to the GE SmartHQ app to ensure your account is active')
+              if (this.loginRefused) {
+                throw reAuthError
+              }
             }
           } else {
             await this.errorLog('No credentials available for re-authentication')
@@ -453,6 +462,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
 
   private scheduleTokenRefresh(): void {
     this.startRefreshTokenLogic().catch(async (e: any) => {
+      if (this.loginRefused) {
+        return
+      }
       await this.errorLog(`Scheduled token refresh failed: ${e?.message ?? e}`)
       // Try again in five minutes rather than giving up until the next restart
       this.refreshTokenIn(5 * 60 * 1000)
@@ -806,13 +818,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * cut the internet can come back minutes after Homebridge.
    */
   private async findDevices(attempt = 0): Promise<void> {
-    this.loginRefused = false
-    if (await this.discoverDevices() || this.stopped) {
-      return
-    }
-    if (this.loginRefused) {
-      // Every login can send another verification code, or lock the account
-      await this.errorLog('SmartHQ did not accept the login. Check the plugin settings, then restart Homebridge to try again.')
+    if (await this.discoverDevices() || this.stopped || this.loginRefused) {
       return
     }
     const delay = Math.min(DISCOVERY_RETRY_MS * 2 ** attempt, DISCOVERY_RETRY_MAX_MS)
