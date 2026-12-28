@@ -155,6 +155,45 @@ describe('looking for the appliances', () => {
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining('SmartHQ did not accept the login'))
   })
 
+  describe('with a token saved by an earlier login', () => {
+    beforeEach(() => {
+      platform.loadCachedRefreshToken = () => 'saved'
+    })
+
+    /** A login can send a verification code by email, also when the token is still good */
+    it.each([
+      [
+        'GE could not be reached',
+        unreachable(),
+      ],
+      [
+        'GE had a problem',
+        answer(503),
+      ],
+    ])('uses it again later, without a new login, when %s', async (_name, problem) => {
+      vi.mocked(refreshAccessToken).mockRejectedValueOnce(problem)
+
+      await start()
+      expect(created).toEqual([])
+
+      await vi.advanceTimersByTimeAsync(30 * 1000)
+      expect(created).toEqual(['oven', 'fridge', 'washer'])
+      expect(getAccessToken).not.toHaveBeenCalled()
+    })
+
+    it('logs in when GE says the token is no longer valid', async () => {
+      vi.mocked(refreshAccessToken).mockRejectedValueOnce(Object.assign(new Error('invalid_grant'), {
+        error: 'invalid_grant',
+        name: 'OPError',
+        response: { statusCode: 400 },
+      }))
+
+      await start()
+      expect(getAccessToken).toHaveBeenCalledTimes(1)
+      expect(created).toEqual(['oven', 'fridge', 'washer'])
+    })
+  })
+
   describe('when the saved token ends later on', () => {
     const HOUR = 60 * 60 * 1000
     const told = (text: string) => vi.mocked(log.error).mock.calls.filter(([line]) => String(line).includes(text)).length

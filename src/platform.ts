@@ -856,6 +856,11 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
         signedInFromCache = true
         await this.debugSuccessLog('Signed in using the saved token from a previous login')
       } catch (e: any) {
+        // The token can still be good, and a login could send a code by email
+        if (isConnectionProblem(e)) {
+          await this.warnLog(`Could not reach SmartHQ to use the saved login: ${e.message ?? e}`)
+          return false
+        }
         await this.debugWarnLog(`Saved token no longer valid (${e.message ?? e}), falling back to username/password login`)
       }
     }
