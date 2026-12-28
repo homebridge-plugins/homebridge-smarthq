@@ -9,6 +9,7 @@ import type { devicesConfig, SmartHqContext } from '../settings.js'
 import axios from 'axios'
 import { interval, startWith } from 'rxjs'
 
+import { geApi } from '../geApi.js'
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
 
@@ -323,7 +324,7 @@ export class SmartHQAirConditioner extends deviceBase {
 
   private async setErdValue(erd: string, value: string): Promise<void> {
     try {
-      await axios.post(`/appliance/${this.accessory.context.device.applianceId}/erd/${erd}`, {
+      await geApi.post(`/appliance/${this.accessory.context.device.applianceId}/erd/${erd}`, {
         kind: 'appliance#erdListEntry',
         userId: this.accessory.context.userId,
         applianceId: this.accessory.context.device.applianceId,

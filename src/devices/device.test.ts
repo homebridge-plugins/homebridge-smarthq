@@ -1,10 +1,10 @@
-import axios from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { geApi } from '../geApi.js'
 import { decodeErdString, deviceBase, isTransientNetworkError } from './device.js'
 
-vi.mock('axios', () => ({
-  default: {
+vi.mock('../geApi.js', () => ({
+  geApi: {
     get: vi.fn(),
     post: vi.fn(),
   },
@@ -18,8 +18,8 @@ vi.mock('axios', () => ({
  * something was wrong.
  */
 
-const mockedGet = vi.mocked(axios.get)
-const mockedPost = vi.mocked(axios.post)
+const mockedGet = vi.mocked(geApi.get)
+const mockedPost = vi.mocked(geApi.post)
 
 /**
  * The shape a happy-eyeballs connect failure actually arrives in: an

@@ -20,6 +20,9 @@ vi.mock('axios', () => ({
       headers: { common: {} },
     },
     get: vi.fn(),
+    create() {
+      return this
+    },
   },
 }))
 

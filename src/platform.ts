@@ -36,13 +36,13 @@ import { SmartHQSmoker } from './devices/smoker.js'
 import { SmartHQWaterFilter } from './devices/waterFilter.js'
 import { SmartHQWaterHeater } from './devices/waterHeater.js'
 import { SmartHQWaterSoftener } from './devices/waterSoftener.js'
+import { geApi, setGeToken } from './geApi.js'
 import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
-import { API_TIMEOUT_MS, API_URL, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, wantsWholeDeviceMatter, WS_ROUTINE_HOLD_MS } from './settings.js'
+import { API_TIMEOUT_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, wantsWholeDeviceMatter, WS_ROUTINE_HOLD_MS } from './settings.js'
 import { SmartHQV2 } from './smarthqV2.js'
 
 const { find, keyBy } = pkg
 
-axios.defaults.baseURL = API_URL
 axios.defaults.timeout = API_TIMEOUT_MS
 
 /**
@@ -342,11 +342,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
               await this.saveTokenSet()
               await this.debugSuccessLog('Successfully re-authenticated with credentials')
 
-              // Set up axios with new token
+              // Use the new token
               if (this.tokenSet.access_token) {
-                axios.defaults.headers.common = {
-                  Authorization: `Bearer ${this.tokenSet.access_token}`,
-                }
+                setGeToken(this.tokenSet.access_token)
 
                 // Schedule next refresh
                 if (this.tokenSet.expires_in) {
@@ -376,9 +374,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       throw new Error('Access token is undefined after refresh')
     }
 
-    axios.defaults.headers.common = {
-      Authorization: `Bearer ${this.tokenSet.access_token}`,
-    }
+    setGeToken(this.tokenSet.access_token)
 
     if (this.tokenSet.expires_in) {
       setTimeout(() => this.scheduleTokenRefresh(), this.tokenRefreshDelayMs(this.tokenSet.expires_in))
@@ -430,7 +426,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    */
   async connectWebSocket() {
     try {
-      const wssData = await axios.get('/websocket')
+      const wssData = await geApi.get('/websocket')
 
       const connection = new ws(wssData.data.endpoint)
 
@@ -572,7 +568,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
 
   private async logUnsupportedApplianceErds(device: any): Promise<void> {
     try {
-      const res = await axios.get(`/appliance/${device.applianceId}/erd`)
+      const res = await geApi.get(`/appliance/${device.applianceId}/erd`)
       const items = Array.isArray(res.data?.items)
         ? res.data.items
         : res.data
@@ -802,7 +798,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       await this.connectWebSocket()
 
       try {
-        const devices = await axios.get('/appliance')
+        const devices = await geApi.get('/appliance')
 
         const userId = devices.data.userId
         // keyBy without an iteratee uses _.identity, which collapses every
@@ -821,8 +817,8 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
           }
 
           const [{ data: details }, { data: features }] = await Promise.all([
-            axios.get(`/appliance/${device.applianceId}`),
-            axios.get(`/appliance/${device.applianceId}/feature`),
+            geApi.get(`/appliance/${device.applianceId}`),
+            geApi.get(`/appliance/${device.applianceId}/feature`),
           ])
           this.debugLog(`Device: ${JSON.stringify(device)}`)
 
@@ -1305,7 +1301,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       hasKeurig = true
     } else {
       try {
-        const res = await axios.get(`/appliance/${deviceData.applianceId}/erd/${ERD_TYPES.HOT_WATER_STATUS}`)
+        const res = await geApi.get(`/appliance/${deviceData.applianceId}/erd/${ERD_TYPES.HOT_WATER_STATUS}`)
         const raw = String(res.data?.value ?? '')
         hasKeurig = decideKeurigCapability(undefined, parseHotWaterStatus(raw))
         if (hasKeurig) {

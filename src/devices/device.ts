@@ -8,8 +8,7 @@ import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext, SmartHQPlatformConfig } from '../settings.js'
 import type { EnergyMonitor } from './energy/monitor.js'
 
-import axios from 'axios'
-
+import { geApi } from '../geApi.js'
 import { ERD_TYPES, MAX_TIMER_MS } from '../settings.js'
 
 /**
@@ -526,7 +525,7 @@ export abstract class deviceBase {
   private async getErdWithRetry(erd: string): Promise<any> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await axios.get(`/appliance/${this.getApplianceId()}/erd/${erd}`)
+        return await geApi.get(`/appliance/${this.getApplianceId()}/erd/${erd}`)
       } catch (error: any) {
         if (attempt >= ERD_READ_ATTEMPTS || !isTransientNetworkError(error)) {
           throw error
@@ -625,7 +624,7 @@ export abstract class deviceBase {
 
     try {
       await this.debugLog(`Writing ERD ${erd} with value: ${value}`)
-      await axios
+      await geApi
         .post(`/appliance/${this.getApplianceId()}/erd/${erd}`, {
           kind: 'appliance#erdListEntry',
           userId: this.getUserId(),

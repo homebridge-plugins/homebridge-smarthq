@@ -23,6 +23,8 @@ Homebridge dynamic platform plugin (`platform: "SmartHQ"`, package `@homebridge-
 
 Logs in to `accounts.brillion.geappliances.com` by scraping the OAuth login form with cheerio and posting credentials over an axios + cookiejar session, then exchanges the authorization code for tokens. Handles intermediate MFA-enrollment and Terms-acceptance pages automatically. Redirect URLs must be resolved with `new URL(location, LOGIN_URL)` — string concatenation produced double-slash URLs that broke login (see PR #100). Token refresh lives in `platform.ts > startRefreshTokenLogic`; on `invalid_grant` it falls back to a full username/password re-authentication. The optional `options.region` config ('us'/'eu') pins the accounts site's region cookie before login for users whose DNS resolves to the wrong region.
 
+Requests to the GE API go through `geApi` (`src/geApi.ts`), which is the only thing that carries the access token. Use plain `axios` for any other service, and never put the token in the axios defaults.
+
 ### Device discovery and live updates (`src/platform.ts > discoverDevices`)
 
 Fetches the appliance list from `api.brillion.geappliances.com/v1/`, then `connectWebSocket()` opens a websocket (`/websocket` endpoint) with a `websocket#subscribe` message and a `websocket#ping` keepalive every `KEEPALIVE_TIMEOUT` (30s). Appliance state arrives as ERD updates over this socket. The connection self-heals: socket errors are caught (an unhandled 'error' event would crash the bridge), the keepalive is cleared on close, and the socket reopens with a freshly fetched endpoint after a short delay.
