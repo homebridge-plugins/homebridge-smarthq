@@ -538,6 +538,21 @@ export abstract class deviceBase {
   }
 
   async readErd(erd: string): Promise<string | undefined> {
+    try {
+      return await this.readErdOrFail(erd)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Read an ERD, and tell "not reported by this appliance" (undefined) apart from
+   * "could not be read now" (throws, which HomeKit shows as No Response).
+   *
+   * Use it where taking the second for the first does harm: an oven which is on
+   * would look off, or a tile would be removed.
+   */
+  async readErdOrFail(erd: string): Promise<string | undefined> {
     // Prefer the value the appliance pushed to us over the websocket: it is
     // more current than anything we could fetch, free to read, and proves the
     // ERD works whatever the REST endpoint has previously said about it
@@ -565,7 +580,7 @@ export abstract class deviceBase {
     if (this.unsupportedErds.has(erd)) {
       return undefined
     }
-    const value = await this.readErdFromApi(erd)
+    const value = await this.readErdFromApi(erd).catch(() => undefined)
     if (value !== undefined) {
       this.platform.storeFreshErd(this.getApplianceId(), erd, value)
     }
@@ -602,14 +617,14 @@ export abstract class deviceBase {
         }
         return undefined
       }
-      // For other errors, log warning and return undefined. A connection error
+      // For other errors, log warning and pass it on. A connection error
       // reaching here has already been retried, so say so - otherwise the line
       // reads as a one-off blip that nobody tried to recover from.
       const attempts = isTransientNetworkError(error)
         ? ` after ${ERD_READ_ATTEMPTS} attempts`
         : ''
       await this.warnLog(`readErd ${erd} error${attempts}: ${error?.message ?? error}`)
-      return undefined
+      throw noResponse(this.hap)
     }
   }
 

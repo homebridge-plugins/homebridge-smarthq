@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show no response on restored tiles until their appliance is found
 - fix: keep trying to start the smoker, and show no response until its state is known
 - fix: report it in homekit when a command does not reach an appliance, such as turning an oven off
+- fix: show no response instead of off when the state of an oven or cooktop cannot be read
 
 ## v0.11.2 (2026-12-28)
 

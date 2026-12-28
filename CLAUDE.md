@@ -37,6 +37,8 @@ Appliance state is addressed by ERD codes — hex identifiers like `'0x7003'` ma
 
 `writeErd` throws when a write fails. Do not catch that in a handler (or throw it again), as it is what makes HomeKit and Matter show the command as failed.
 
+`readErd` gives `undefined` both for a value the appliance does not report and for a read that failed. Where the difference matters, use `readErdOrFail`, which throws for a failed read: an oven must not look off because GE had a problem.
+
 ### Device classes (`src/devices/`)
 
 One file per appliance type (oven, dishwasher, airConditioner, hood, refrigerator, …), each extending `deviceBase` (`src/devices/device.ts`), created by the matching `createSmartHQ*` method in the `discoverDevices` switch on the appliance's type string and stored on the accessory as `accessory.control` (a module augmentation in `device.ts` types this). `deviceBase` wires platform config (per-device logging, refresh/update/push rates) onto the instance, and supports both HAP and Matter modes — per-device `useMatter`/`matterOnly` config selects the protocol, and the platform implements `configureMatterAccessory` for Matter cache restores.

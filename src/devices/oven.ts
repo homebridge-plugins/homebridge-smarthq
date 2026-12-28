@@ -9,6 +9,7 @@ import type { devicesConfig, SmartHqContext } from '../settings.js'
 
 import { Buffer } from 'node:buffer'
 
+import { noResponse } from '../no-response.js'
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
 
@@ -199,6 +200,7 @@ export class SmartHQOven extends deviceBase {
   private probeTempSensor?: Service
   private cookTimeValve?: Service
   private cooktopSensor?: Service
+  private lastCooktopStatus?: string
   private probeRemovalLogged: boolean = false
   /** Last known bake target in Fahrenheit, used when starting a bake from HomeKit */
   private lastTargetTempF = 350
@@ -399,15 +401,10 @@ export class SmartHQOven extends deviceBase {
       ovenLight
         .getCharacteristic(this.platform.Characteristic.On)
         .onGet(async () => {
-          try {
-            const r = await this.readErd(ERD_TYPES.UPPER_OVEN_LIGHT)
-            return r
-              ? Number.parseInt(r) !== 0
-              : false
-          } catch (error: any) {
-            this.warnLog?.(`Oven Light handleGetOn error: ${error?.message ?? error}`)
-            return false
-          }
+          const r = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_LIGHT)
+          return r
+            ? Number.parseInt(r) !== 0
+            : false
         })
         .onSet(async value => this.writeErd(ERD_TYPES.UPPER_OVEN_LIGHT, value as boolean))
     })()
@@ -586,7 +583,7 @@ export class SmartHQOven extends deviceBase {
       remoteEnabledSensor
         .getCharacteristic(this.platform.Characteristic.ContactSensorState)
         .onGet(async () => {
-          const r = await this.readErd(ERD_TYPES.UPPER_OVEN_REMOTE_ENABLED)
+          const r = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_REMOTE_ENABLED)
           // 1=enabled (open/not detected), 0=disabled (closed/detected)
           return r && Number.parseInt(r) === 1
             ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED
@@ -706,15 +703,10 @@ export class SmartHQOven extends deviceBase {
       lowerOvenLight
         .getCharacteristic(this.platform.Characteristic.On)
         .onGet(async () => {
-          try {
-            const r = await this.readErd(ERD_TYPES.LOWER_OVEN_LIGHT)
-            return r
-              ? Number.parseInt(r) !== 0
-              : false
-          } catch (error: any) {
-            this.warnLog?.(`Lower Oven Light handleGetOn error: ${error?.message ?? error}`)
-            return false
-          }
+          const r = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_LIGHT)
+          return r
+            ? Number.parseInt(r) !== 0
+            : false
         })
         .onSet(async value => this.writeErd(ERD_TYPES.LOWER_OVEN_LIGHT, value as boolean))
     }
@@ -896,13 +888,8 @@ export class SmartHQOven extends deviceBase {
     bakeSwitch
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        try {
-          const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          return !!current && current.mode !== 0
-        } catch (error: any) {
-          this.warnLog?.(`Lower Oven Bake handleGetOn error: ${error?.message ?? error}`)
-          return false
-        }
+        const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        return !!current && current.mode !== 0
       })
       .onSet(async (value: CharacteristicValue) => {
         if (value) {
@@ -974,7 +961,7 @@ export class SmartHQOven extends deviceBase {
    * Whether the lower cavity is currently cooking (any non-zero state).
    */
   private async isLowerOvenRunning(): Promise<boolean> {
-    const r = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_CURRENT_STATE)
+    const r = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_CURRENT_STATE)
     return !!r && Number.parseInt(r, 16) !== 0
   }
 
@@ -1120,9 +1107,12 @@ export class SmartHQOven extends deviceBase {
    * probe temp, delay and two-temp fields) matches the gehome project's
    * OvenCookModeConverter and was confirmed byte-for-byte on a real JS760
    * (bake at 350F reports 01015E00000000000000000000).
+   *
+   * Undefined when the oven does not report it. Throws when it could not be
+   * read, so that an oven which is on never looks off.
    */
   private async readCookMode(erd: string = ERD_TYPES.UPPER_OVEN_COOK_MODE): Promise<{ mode: number, tempF: number } | undefined> {
-    const r = await this.try_get_erd_value(erd)
+    const r = await this.readErdOrFail(erd)
     if (!r || r.length < 6) {
       return undefined
     }
@@ -1192,13 +1182,8 @@ export class SmartHQOven extends deviceBase {
       service
         .getCharacteristic(this.platform.Characteristic.On)
         .onGet(async () => {
-          try {
-            const current = await this.readCookMode(this.cookModeSwitchErd())
-            return current?.mode === cookMode.mode
-          } catch (error: any) {
-            this.warnLog?.(`Oven ${cookMode.label} state error: ${error?.message ?? error}`)
-            return false
-          }
+          const current = await this.readCookMode(this.cookModeSwitchErd())
+          return current?.mode === cookMode.mode
         })
         .onSet(async (value: CharacteristicValue) => {
           if (value) {
@@ -1227,7 +1212,7 @@ export class SmartHQOven extends deviceBase {
     // the cache does not sit showing whatever it last happened to be (#111).
     void this.readCookMode(this.cookModeSwitchErd())
       .then(cookMode => this.pushCookModeSwitchStates(cookMode?.mode))
-      .catch(() => this.pushCookModeSwitchStates(undefined))
+      .catch(() => this.debugLog('Could not read the cook mode, so the cook mode switches stay as they are'))
   }
 
   /**
@@ -1263,9 +1248,10 @@ export class SmartHQOven extends deviceBase {
   private async stopCookModeSwitch(cookMode: { label: string, mode: number }): Promise<void> {
     // Only stop the oven if this mode is the one actually running - otherwise
     // a switch reverting to off after another mode started would turn the
-    // oven off underneath the user.
+    // oven off underneath the user. An oven which does not say its mode is
+    // turned off, as asked.
     const current = await this.readCookMode(this.cookModeSwitchErd())
-    if (current?.mode === cookMode.mode) {
+    if (!current || current.mode === cookMode.mode) {
       this.infoLog(`Turning the oven off from HomeKit (${cookMode.label})`)
       await this.writeCookMode(0, 0, this.cookModeSwitchErd())
     }
@@ -1276,7 +1262,7 @@ export class SmartHQOven extends deviceBase {
    * preheat, bake, broil, etc.)
    */
   private async isOvenRunning(): Promise<boolean> {
-    const r = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_CURRENT_STATE)
+    const r = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_CURRENT_STATE)
     return !!r && Number.parseInt(r, 16) !== 0
   }
 
@@ -1329,8 +1315,13 @@ export class SmartHQOven extends deviceBase {
    * per-burner bytes are not reliably populated on all models.
    */
   private async isCooktopOn(): Promise<boolean> {
-    const r = await this.try_get_erd_value(ERD_TYPES.COOKTOP_STATUS)
-    return !!r && Number.parseInt(r.substring(0, 2), 16) !== 0
+    // Some models only push it, and the pushed value is dropped with the websocket
+    const r = await this.readErdOrFail(ERD_TYPES.COOKTOP_STATUS) ?? this.lastCooktopStatus
+    if (!r) {
+      throw noResponse(this.hap)
+    }
+    this.lastCooktopStatus = r
+    return Number.parseInt(r.substring(0, 2), 16) !== 0
   }
 
   /**

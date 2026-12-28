@@ -9,6 +9,7 @@ import type { devicesConfig, SmartHqContext } from '../settings.js'
 
 import { Buffer } from 'node:buffer'
 
+import { noResponse } from '../no-response.js'
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
 
@@ -65,6 +66,7 @@ export function cooktopBurners(status: string | undefined): CooktopBurner[] {
  */
 export class SmartHQCooktop extends deviceBase {
   private sensor!: Service
+  private lastStatus?: string
 
   constructor(
     protected readonly platform: SmartHQPlatform,
@@ -82,13 +84,14 @@ export class SmartHQCooktop extends deviceBase {
     this.sensor
       .getCharacteristic(this.platform.Characteristic.ContactSensorState)
       .onGet(async () => {
-        try {
-          const status = await this.try_get_erd_value(ERD_TYPES.COOKTOP_STATUS)
-          return this.stateFor(status)
-        } catch (error: any) {
-          this.warnLog?.(`Cooktop state error: ${error?.message ?? error}`)
-          return this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED
+        // Some models only push it, and the pushed value is dropped with the
+        // websocket. Without any status the cooktop may be on, so never say off
+        const status = await this.readErdOrFail(ERD_TYPES.COOKTOP_STATUS) ?? this.lastStatus
+        if (!status) {
+          throw noResponse(this.hap)
         }
+        this.lastStatus = status
+        return this.stateFor(status)
       })
   }
 
@@ -104,6 +107,7 @@ export class SmartHQCooktop extends deviceBase {
     if (erd !== ERD_TYPES.COOKTOP_STATUS.toLowerCase()) {
       return
     }
+    this.lastStatus = value
     this.sensor.updateCharacteristic(this.platform.Characteristic.ContactSensorState, this.stateFor(value))
     const lit = cooktopBurners(value).filter(burner => burner.on)
     this.debugLog(`Cooktop ${cooktopIsOn(value)
