@@ -637,11 +637,11 @@ export abstract class deviceBase {
         })
       await this.debugLog(`Successfully wrote ERD ${erd}`)
     } catch (error: any) {
-      // 400 means ERD not supported or invalid value - cache it
+      // 400 means ERD not supported or invalid value. The two look the same, so
+      // do not remember it: one bad value would block every later write and read.
       if (error?.response?.status === 400) {
-        this.unsupportedErds.add(erd)
         if (!this.optionalErds.has(erd)) {
-          await this.warnLog(`ERD ${erd} write of ${value} failed - not supported or invalid value (400) - will not retry`)
+          await this.warnLog(`ERD ${erd} write of ${value} failed - not supported or invalid value (400)`)
         }
       } else {
         await this.warnLog(`writeErd ${erd} error: ${error?.message ?? error}`)

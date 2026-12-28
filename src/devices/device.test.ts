@@ -6,6 +6,7 @@ import { decodeErdString, deviceBase, isTransientNetworkError } from './device.j
 vi.mock('axios', () => ({
   default: {
     get: vi.fn(),
+    post: vi.fn(),
   },
 }))
 
@@ -18,6 +19,7 @@ vi.mock('axios', () => ({
  */
 
 const mockedGet = vi.mocked(axios.get)
+const mockedPost = vi.mocked(axios.post)
 
 /**
  * The shape a happy-eyeballs connect failure actually arrives in: an
@@ -112,6 +114,60 @@ describe('readErd transient network handling', () => {
     await expect(device.readErd('0x9106')).resolves.toBeUndefined()
     expect(mockedGet).toHaveBeenCalledTimes(1)
     expect(device.unsupportedErds.has('0x9106')).toBe(true)
+  })
+})
+
+describe('writeErd after a rejected value', () => {
+  const badRequest = {
+    response: { status: 400 },
+  }
+
+  function makeWritableDevice() {
+    const device = makeDevice()
+    device.getUserId = () => 'user-1'
+    return device
+  }
+
+  beforeEach(() => {
+    mockedGet.mockReset()
+    mockedPost.mockReset()
+  })
+
+  it('still sends the next write and still reads the ERD', async () => {
+    const device = makeWritableDevice()
+    mockedPost.mockRejectedValueOnce(badRequest).mockResolvedValueOnce({} as any)
+    mockedGet.mockResolvedValue({
+      data: { value: '64' },
+    } as any)
+
+    await device.writeErd('0x7b02', 'ff')
+    await device.writeErd('0x7b02', '32')
+
+    expect(mockedPost).toHaveBeenCalledTimes(2)
+    expect(mockedPost.mock.calls[1][1]).toMatchObject({ erd: '0x7b02', value: '32' })
+    await expect(device.readErd('0x7b02')).resolves.toBe('64')
+    expect(device.warnLog).toHaveBeenCalledTimes(1)
+    expect(device.warnLog).toHaveBeenCalledWith(expect.stringContaining('write of ff failed'))
+  })
+
+  it('does not warn for an ERD that many models lack', async () => {
+    const device = makeWritableDevice()
+    device.optionalErds.add('0x7b02')
+    mockedPost.mockRejectedValue(badRequest)
+
+    await device.writeErd('0x7b02', 'ff')
+
+    expect(device.warnLog).not.toHaveBeenCalled()
+  })
+
+  it('still skips a write to an ERD that a read showed is unsupported', async () => {
+    const device = makeWritableDevice()
+    mockedGet.mockRejectedValue(badRequest)
+
+    await device.readErd('0x7b02')
+    await device.writeErd('0x7b02', '32')
+
+    expect(mockedPost).not.toHaveBeenCalled()
   })
 })
 

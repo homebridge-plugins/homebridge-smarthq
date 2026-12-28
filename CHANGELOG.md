@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Changed
 
 - docs: use the new certified by homebridge badge in the readme
+- fix: keep a control working after the appliance rejects one value
 
 ## v0.11.2 (2026-12-28)
 
