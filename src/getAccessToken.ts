@@ -209,19 +209,19 @@ export default async function getAccessToken(username: string, password: string,
           if (!termsForm || termsForm.length === 0) {
             // Fallback: try to extract required fields with regex
             const formData: Record<string, string> = {}
-            const sigMatch = respText.match(/name="signature"\\s+value="([^"]+)"/)
+            const sigMatch = respText.match(/name="signature"\s+value="([^"]+)"/)
             if (sigMatch) {
               formData.signature = sigMatch[1]
             }
-            const lasMatch = respText.match(/name="login_actions_signature"[^>]*value=([^>\\s]+)/)
+            const lasMatch = respText.match(/name="login_actions_signature"[^>]*value="?([^">\s]+)/)
             if (lasMatch) {
-              formData.login_actions_signature = lasMatch[1].replace(/>$/, '')
+              formData.login_actions_signature = lasMatch[1]
             }
-            const devMatch = respText.match(/name="isDeveloper"\\s+value="([^"]+)"/)
+            const devMatch = respText.match(/name="isDeveloper"\s+value="([^"]+)"/)
             if (devMatch) {
               formData.isDeveloper = devMatch[1]
             }
-            const csrfMatch = respText.match(/name="_csrf"\\s+value="([^"]+)"/)
+            const csrfMatch = respText.match(/name="_csrf"\s+value="([^"]+)"/)
             if (csrfMatch) {
               formData._csrf = csrfMatch[1]
             }

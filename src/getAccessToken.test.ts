@@ -149,3 +149,47 @@ describe('getAccessToken with SmartHQ email 2FA', () => {
     await expect(getAccessToken('user@example.com', 'pw', undefined, '123456')).rejects.toThrow('email is not offered')
   })
 })
+
+describe('getAccessToken with a terms page', () => {
+  // The form has neither the id nor the name the login code looks for first, so
+  // the fields have to come from the page text
+  const termsPage = (actionsSignature: string) => `<html><head><title>Almost Finished - Web</title></head><body>
+<form id="acceptTerms" accept-charset="utf-8" method="post" action="/oauth2/terms/accept">
+<input type="hidden" name="signature" value="session-sig"/>
+<input type="hidden" name="login_actions_signature" value=${actionsSignature}>
+<input type="hidden" name="isDeveloper"
+  value="false"/>
+<input type="checkbox" name="connected_terms"/>
+${csrf}</form></body></html>`
+
+  beforeEach(() => {
+    requests.length = 0
+    grant.mockClear()
+    routes.clear()
+    routes.set('GET /oauth2/auth', html('<form id="frmsignin"><input name="state" value="s"/></form>'))
+    routes.set('POST /oauth2/terms/accept', () => ({
+      status: 302,
+      headers: { location: 'brillion.app://oauth/redirect?code=auth-code' },
+    }))
+  })
+
+  it.each([
+    ['quoted', '"actions-sig"'],
+    ['unquoted', 'actions-sig'],
+  ])('sends every field of the form, with a value that is %s', async (_name, actionsSignature) => {
+    routes.set('POST /oauth2/g_authenticate', html(termsPage(actionsSignature)))
+    const { default: getAccessToken } = await import('./getAccessToken.js')
+
+    await getAccessToken('user@example.com', 'pw')
+
+    expect(Object.fromEntries(posted('/oauth2/terms/accept')[0].data!)).toEqual({
+      signature: 'session-sig',
+      login_actions_signature: 'actions-sig',
+      isDeveloper: 'false',
+      _csrf: 'csrf-token',
+      developerTerms: 'on',
+      connected_terms: 'on',
+    })
+    expect(grant).toHaveBeenCalledWith(expect.objectContaining({ code: 'auth-code' }))
+  })
+})
