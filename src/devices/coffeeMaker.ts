@@ -19,6 +19,7 @@ import type { PlatformAccessory, Service } from 'homebridge'
 import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext } from '../settings.js'
 
+import { noResponse } from '../no-response.js'
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
 
@@ -164,8 +165,7 @@ export class SmartHQCoffeeMaker extends deviceBase {
     )
     if (!value) {
       await this.warnLog('Could not start a brew: the coffee brewer did not report its brew settings')
-      setTimeout(() => this.brewSwitch.updateCharacteristic(this.platform.Characteristic.On, false), 1000)
-      return
+      throw noResponse(this.hap)
     }
     await this.writeErd(ERD_TYPES.CCM_BREW_SETTINGS, value)
   }

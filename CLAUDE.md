@@ -35,6 +35,8 @@ Fetches the appliance list from `api.brillion.geappliances.com/v1/`, then `conne
 
 Appliance state is addressed by ERD codes — hex identifiers like `'0x7003'` mapped in `ERD_TYPES` (name → code) and `ERD_CODES` (inverted). Device classes read/write state through `readErd` / `writeErd` helpers with these codes. When adding appliance features, find the ERD code and add it to `ERD_TYPES` rather than hard-coding hex strings.
 
+`writeErd` throws when a write fails. Do not catch that in a handler (or throw it again), as it is what makes HomeKit and Matter show the command as failed.
+
 ### Device classes (`src/devices/`)
 
 One file per appliance type (oven, dishwasher, airConditioner, hood, refrigerator, …), each extending `deviceBase` (`src/devices/device.ts`), created by the matching `createSmartHQ*` method in the `discoverDevices` switch on the appliance's type string and stored on the accessory as `accessory.control` (a module augmentation in `device.ts` types this). `deviceBase` wires platform config (per-device logging, refresh/update/push rates) onto the instance, and supports both HAP and Matter modes — per-device `useMatter`/`matterOnly` config selects the protocol, and the platform implements `configureMatterAccessory` for Matter cache restores.

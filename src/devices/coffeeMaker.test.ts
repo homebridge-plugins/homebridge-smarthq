@@ -151,9 +151,9 @@ describe('coffee brewer accessory', () => {
     expect(writeErd).toHaveBeenCalledWith('0x900c', true)
   })
 
-  it('sends nothing when the brew settings cannot be read', async () => {
+  it('sends nothing and reports a failure when the brew settings cannot be read', async () => {
     const { services, writeErd } = build()
-    await services.get('Brew')!.handlers.get('On')!.set!(true)
+    await expect(services.get('Brew')!.handlers.get('On')!.set!(true)).rejects.toThrow()
     expect(writeErd).not.toHaveBeenCalled()
   })
 

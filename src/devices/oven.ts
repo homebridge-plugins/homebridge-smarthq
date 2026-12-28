@@ -409,13 +409,7 @@ export class SmartHQOven extends deviceBase {
             return false
           }
         })
-        .onSet(async (value) => {
-          try {
-            await this.writeErd(ERD_TYPES.UPPER_OVEN_LIGHT, value as boolean)
-          } catch (error: any) {
-            this.warnLog?.(`Oven Light handleSetOn error: ${error?.message ?? error}`)
-          }
-        })
+        .onSet(async value => this.writeErd(ERD_TYPES.UPPER_OVEN_LIGHT, value as boolean))
     })()
 
     // Oven Thermostat: shows the ACTUAL cavity temperature and adds remote
@@ -722,13 +716,7 @@ export class SmartHQOven extends deviceBase {
             return false
           }
         })
-        .onSet(async (value) => {
-          try {
-            await this.writeErd(ERD_TYPES.LOWER_OVEN_LIGHT, value as boolean)
-          } catch (error: any) {
-            this.warnLog?.(`Lower Oven Light handleSetOn error: ${error?.message ?? error}`)
-          }
-        })
+        .onSet(async value => this.writeErd(ERD_TYPES.LOWER_OVEN_LIGHT, value as boolean))
     }
 
     // Lower Oven Temperature — a read-only sensor rather than a thermostat,
@@ -917,16 +905,12 @@ export class SmartHQOven extends deviceBase {
         }
       })
       .onSet(async (value: CharacteristicValue) => {
-        try {
-          if (value) {
-            this.infoLog(`Starting a lower oven bake at ${this.lastLowerTargetTempF}F from HomeKit`)
-            await this.writeCookMode(1, this.lastLowerTargetTempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          } else {
-            this.infoLog('Turning the lower oven off from HomeKit')
-            await this.writeCookMode(0, 0, ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          }
-        } catch (error: any) {
-          this.warnLog?.(`Lower Oven Bake handleSetOn error: ${error?.message ?? error}`)
+        if (value) {
+          this.infoLog(`Starting a lower oven bake at ${this.lastLowerTargetTempF}F from HomeKit`)
+          await this.writeCookMode(1, this.lastLowerTargetTempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        } else {
+          this.infoLog('Turning the lower oven off from HomeKit')
+          await this.writeCookMode(0, 0, ERD_TYPES.LOWER_OVEN_COOK_MODE)
         }
       })
   }
@@ -1217,14 +1201,10 @@ export class SmartHQOven extends deviceBase {
           }
         })
         .onSet(async (value: CharacteristicValue) => {
-          try {
-            if (value) {
-              await this.startCookModeSwitch(cookMode)
-            } else {
-              await this.stopCookModeSwitch(cookMode)
-            }
-          } catch (error: any) {
-            this.warnLog?.(`Oven ${cookMode.label} set error: ${error?.message ?? error}`)
+          if (value) {
+            await this.startCookModeSwitch(cookMode)
+          } else {
+            await this.stopCookModeSwitch(cookMode)
           }
         })
     }

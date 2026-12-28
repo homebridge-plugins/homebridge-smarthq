@@ -47,11 +47,12 @@ export class OpalNightlightSvcManager extends OpalDeviceBase {
 
         if (value) {
           // If turning the light ON, cycle through states
-          if (currentLevel === '00') {
-            newState = '02' // LOW
-          } else if (currentLevel === '02') {
-            newState = '01' // HIGH
+          if (currentLevel === '01') {
+            return // Already at its highest
           }
+          newState = currentLevel === '02'
+            ? '01' // HIGH
+            : '02' // LOW
         } else {
           newState = '00' // OFF
         }

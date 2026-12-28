@@ -9,6 +9,7 @@ import type { devicesConfig, SmartHqContext } from '../settings.js'
 
 import { interval, skipWhile } from 'rxjs'
 
+import { noResponse } from '../no-response.js'
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
 
@@ -639,7 +640,7 @@ export class SmartHQRefrigerator extends deviceBase {
         : undefined
       if (!bytes) {
         await this.errorLog(`Refusing to write ${compartment} setpoint: TEMPERATURE_SETTING read back as ${current ?? 'undefined'}, not a byte pair`)
-        return
+        throw noResponse(this.hap)
       }
 
       const fahrenheit = Math.round(celsiusToFahrenheit(temperature))
@@ -650,6 +651,7 @@ export class SmartHQRefrigerator extends deviceBase {
       await this.writeErd(ERD_TYPES.TEMPERATURE_SETTING, erdData)
     } catch (error: any) {
       await this.errorLog(`Failed to write ${compartment} setpoint: ${error?.message ?? error}`)
+      throw error
     }
   }
 
@@ -667,6 +669,7 @@ export class SmartHQRefrigerator extends deviceBase {
       await this.writeSetpoint('fridge', newSetpoint)
     } catch (error: any) {
       await this.errorLog(`Failed to adjust Matter setpoint: ${error?.message ?? error}`)
+      throw error
     }
   }
 
@@ -708,6 +711,7 @@ export class SmartHQRefrigerator extends deviceBase {
       }
     } catch (error: any) {
       await this.errorLog(`Failed to change Matter mode: ${error?.message ?? error}`)
+      throw error
     }
   }
 

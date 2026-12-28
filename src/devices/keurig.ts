@@ -171,8 +171,8 @@ export class SmartHQKeurig extends deviceBase {
       })
       .onSet(async (value) => {
         if (!value) {
-          this.stopHotWaterCheck()
           await this.writeErd(ERD_TYPES.HOT_WATER_SET_TEMP, '00')
+          this.stopHotWaterCheck()
           return
         }
         const status = await this.readErd(ERD_TYPES.HOT_WATER_STATUS)

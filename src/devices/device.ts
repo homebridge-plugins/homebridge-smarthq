@@ -9,6 +9,7 @@ import type { devicesConfig, SmartHqContext, SmartHQPlatformConfig } from '../se
 import type { EnergyMonitor } from './energy/monitor.js'
 
 import { geApi } from '../geApi.js'
+import { noResponse } from '../no-response.js'
 import { ERD_TYPES, MAX_TIMER_MS } from '../settings.js'
 
 /**
@@ -614,14 +615,15 @@ export abstract class deviceBase {
 
   /**
    * Write an ERD (Electronic Refrigerator Descriptor) value to the SmartHQ API
+   *
+   * ⚠️ Throws when that did not work. Let it reach the handler which HomeKit or
+   * Matter called, as that is what makes them show the command as failed: an
+   * oven which could not be turned off must not look off.
+   *
+   * A write is also sent when the ERD could not be read before. Some models
+   * refuse to have a value read which they do push, so the appliance decides.
    */
   async writeErd(erd: string, value: string | boolean): Promise<void> {
-    // Check if we already know this ERD is not supported
-    if (this.unsupportedErds.has(erd)) {
-      await this.debugLog(`Skipping write to unsupported ERD ${erd}`)
-      return
-    }
-
     try {
       await this.debugLog(`Writing ERD ${erd} with value: ${value}`)
       await geApi
@@ -645,6 +647,7 @@ export abstract class deviceBase {
       } else {
         await this.warnLog(`writeErd ${erd} error: ${error?.message ?? error}`)
       }
+      throw noResponse(this.hap)
     }
   }
 

@@ -42,6 +42,14 @@ function makeDevice() {
   device.platform = {
     getLiveErd: () => undefined,
   }
+  device.hap = {
+    HapStatusError: class extends Error {
+      constructor(readonly hapStatus: number) {
+        super()
+      }
+    },
+    HAPStatus: { SERVICE_COMMUNICATION_FAILURE: -70402 },
+  }
   device.getApplianceId = () => 'appliance-1'
   device.debugLog = vi.fn(async () => {})
   device.warnLog = vi.fn(async () => {})
@@ -140,8 +148,8 @@ describe('writeErd after a rejected value', () => {
       data: { value: '64' },
     } as any)
 
-    await device.writeErd('0x7b02', 'ff')
-    await device.writeErd('0x7b02', '32')
+    await expect(device.writeErd('0x7b02', 'ff')).rejects.toMatchObject({ hapStatus: -70402 })
+    await expect(device.writeErd('0x7b02', '32')).resolves.toBeUndefined()
 
     expect(mockedPost).toHaveBeenCalledTimes(2)
     expect(mockedPost.mock.calls[1][1]).toMatchObject({ erd: '0x7b02', value: '32' })
@@ -155,19 +163,21 @@ describe('writeErd after a rejected value', () => {
     device.optionalErds.add('0x7b02')
     mockedPost.mockRejectedValue(badRequest)
 
-    await device.writeErd('0x7b02', 'ff')
+    await expect(device.writeErd('0x7b02', 'ff')).rejects.toMatchObject({ hapStatus: -70402 })
 
     expect(device.warnLog).not.toHaveBeenCalled()
   })
 
-  it('still skips a write to an ERD that a read showed is unsupported', async () => {
+  it('sends a write even when a read showed the ERD is unsupported, and lets the appliance decide', async () => {
     const device = makeWritableDevice()
     mockedGet.mockRejectedValue(badRequest)
+
+    mockedPost.mockResolvedValue({} as any)
 
     await device.readErd('0x7b02')
     await device.writeErd('0x7b02', '32')
 
-    expect(mockedPost).not.toHaveBeenCalled()
+    expect(mockedPost).toHaveBeenCalledTimes(1)
   })
 })
 

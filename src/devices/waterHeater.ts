@@ -224,28 +224,24 @@ export class SmartHQWaterHeater extends deviceBase {
         }
       })
       .onSet(async (value) => {
-        try {
-          // A water heater has no off. Vacation is the nearest thing its panel
-          // offers, so that is what HomeKit's off asks for - worth knowing,
-          // since a vacation is a fortnight by default on the appliance itself
-          const mode = value === this.platform.Characteristic.TargetHeatingCoolingState.OFF
-            ? WATER_HEATER_MODES.VACATION
-            : WATER_HEATER_MODES.NORMAL
-          if (mode === WATER_HEATER_MODES.VACATION) {
-            await this.startVacation()
-          } else {
-            await this.writeErd(ERD_TYPES.WATER_HEATER_MODE, mode)
-          }
-          // Remembered so a vacation that runs out can be renewed (#161)
-          this.accessory!.context.WaterHeater = mode === WATER_HEATER_MODES.VACATION
-            ? { keepOff: true, vacationEndsAt: Date.now() + VACATION_HOURS * 60 * 60 * 1000 }
-            : { keepOff: false }
-          this.debugLog(`Water Heater set to: ${mode === WATER_HEATER_MODES.VACATION
-            ? 'vacation'
-            : 'normal'}`)
-        } catch (error: any) {
-          this.warnLog?.(`Water Heater Target State set error: ${error?.message ?? error}`)
+        // A water heater has no off. Vacation is the nearest thing its panel
+        // offers, so that is what HomeKit's off asks for - worth knowing,
+        // since a vacation is a fortnight by default on the appliance itself
+        const mode = value === this.platform.Characteristic.TargetHeatingCoolingState.OFF
+          ? WATER_HEATER_MODES.VACATION
+          : WATER_HEATER_MODES.NORMAL
+        if (mode === WATER_HEATER_MODES.VACATION) {
+          await this.startVacation()
+        } else {
+          await this.writeErd(ERD_TYPES.WATER_HEATER_MODE, mode)
         }
+        // Remembered so a vacation that runs out can be renewed (#161)
+        this.accessory!.context.WaterHeater = mode === WATER_HEATER_MODES.VACATION
+          ? { keepOff: true, vacationEndsAt: Date.now() + VACATION_HOURS * 60 * 60 * 1000 }
+          : { keepOff: false }
+        this.debugLog(`Water Heater set to: ${mode === WATER_HEATER_MODES.VACATION
+          ? 'vacation'
+          : 'normal'}`)
       })
 
     heaterService
@@ -288,13 +284,9 @@ export class SmartHQWaterHeater extends deviceBase {
         }
       })
       .onSet(async (value) => {
-        try {
-          await this.writeErd(ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE, celsiusToWaterHeaterTenths(Number(value)))
-          this.lastTargetTempC = Number(value)
-          this.debugLog(`Water Heater temperature set to: ${value}°C`)
-        } catch (error: any) {
-          this.warnLog?.(`Water Heater Target Temp set error: ${error?.message ?? error}`)
-        }
+        await this.writeErd(ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE, celsiusToWaterHeaterTenths(Number(value)))
+        this.lastTargetTempC = Number(value)
+        this.debugLog(`Water Heater temperature set to: ${value}°C`)
       })
 
     heaterService
