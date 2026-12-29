@@ -179,3 +179,35 @@ describe('a default install, from the settings it actually works out', () => {
     expect(log.error).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * Only the energy tiles can use Matter. The log used to say that the devices would
+ * register as Matter accessories, so owners looked for them in the wrong place.
+ */
+describe('what the log says about Matter at the start', () => {
+  function start(isMatterEnabled: boolean) {
+    const { host, log } = makeLogger('standard')
+    host.api = {
+      isMatterAvailable: () => true,
+      isMatterEnabled: () => isMatterEnabled,
+    }
+    host.checkMatterSupport()
+    return [
+      log.info,
+      log.success,
+      log.warn,
+    ].flatMap(level => vi.mocked(level).mock.calls.map(([message]) => String(message))).join('\n')
+  }
+
+  it('does not promise appliances over Matter when it is enabled', () => {
+    const text = start(true)
+
+    expect(text).toContain('Only energy tiles can use Matter')
+    expect(text).toContain('your appliances stay in HomeKit')
+    expect(text).not.toMatch(/devices will/i)
+  })
+
+  it('says that everything uses HomeKit when it is not enabled', () => {
+    expect(start(false)).toContain('Your appliances and energy tiles use HomeKit')
+  })
+})

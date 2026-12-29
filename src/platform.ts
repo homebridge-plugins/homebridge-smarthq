@@ -2698,17 +2698,15 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     if (this.matterAvailable && typeof api.isMatterEnabled === 'function') {
       this.matterEnabled = api.isMatterEnabled()
       if (!this.matterEnabled) {
-        this.log.warn('Matter is available but not enabled. Please enable Matter in Homebridge settings to use Matter devices.')
-      } else {
-        this.log.info('✓ Matter is available and enabled - devices will use Matter protocol')
+        this.log.warn('Matter is available but not enabled. The energy tiles can only use Matter when you enable it in the Homebridge settings.')
       }
     }
 
-    // Log final status
+    // Log final status. The appliances themselves never use Matter, see shouldUseMatter()
     if (this.matterAvailable && this.matterEnabled) {
-      this.log.success('Matter support: ENABLED - Devices will register as Matter accessories')
+      this.log.success('Matter support: ENABLED - Only energy tiles can use Matter, your appliances stay in HomeKit')
     } else {
-      this.log.info('Matter support: DISABLED - Devices will register as HAP accessories')
+      this.log.info('Matter support: DISABLED - Your appliances and energy tiles use HomeKit')
     }
   }
 
