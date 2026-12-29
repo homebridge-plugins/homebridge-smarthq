@@ -28,7 +28,7 @@ import { SmartHQDishDrawer } from './devices/dishDrawer.js'
 import { SmartHQDishWasher } from './devices/dishwasher.js'
 import { ENERGY_MODELS, EnergyHistory, EnergyMonitor, EnergyStore, removeEnergyServices } from './devices/energy/index.js'
 import { SmartHQHood } from './devices/hood.js'
-import { decideKeurigCapability, parseHotWaterStatus, SmartHQKeurig } from './devices/keurig.js'
+import { decideKeurigCapability, isHotWaterStatus, parseHotWaterStatus, SmartHQKeurig } from './devices/keurig.js'
 import { SmartHQMicrowave } from './devices/microwave.js'
 import { SmartHQOven } from './devices/oven.js'
 import { SmartHQRefrigerator } from './devices/refrigerator.js'
@@ -513,9 +513,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
         }
         this.debugLog(`data: ${JSON.stringify(obj)}`)
 
-        if (obj.kind === 'publish#erd') {
+        if (obj?.kind === 'publish#erd') {
           this.handleErdPush(obj)
-        } else if (obj.kind === 'websocket#subscribe' && obj.success === false) {
+        } else if (obj?.kind === 'websocket#subscribe' && obj.success === false) {
           // SmartHQ sometimes answers the subscribe with "Internal server
           // error" and keeps the socket open. Nothing is pushed on it after
           // that, so live values go stale with no sign anything is wrong.
@@ -660,6 +660,12 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * hand it to the accessory it belongs to so HomeKit updates straight away.
    */
   private handleErdPush(obj: any) {
+    // An error here would stop Homebridge, as nothing above catches it
+    if (!obj.item?.applianceId || !obj.item.erd || obj.item.value === undefined) {
+      this.debugLog('Ignoring a live update without a value')
+      return
+    }
+
     // Keep the pushed value even if we have no accessory for it yet, so
     // a device configured later still starts from live data
     const liveValue = typeof obj.item.value === 'object'
@@ -1486,6 +1492,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
         const res = await geApi.get(`/appliance/${deviceData.applianceId}/erd/${ERD_TYPES.HOT_WATER_STATUS}`)
         const raw = String(res.data?.value ?? '')
         hasKeurig = decideKeurigCapability(undefined, parseHotWaterStatus(raw))
+        // An empty answer is no reason to remove a Keurig which was there before
+        probeFailed = !hasKeurig && !isHotWaterStatus(raw)
+        checkAgain = probeFailed && !!existingAccessory && !deviceData.hide_device
         if (hasKeurig) {
           this.infoLog(`Keurig K-Cup Hot Water capability detected on ${deviceData.nickname}`)
         }

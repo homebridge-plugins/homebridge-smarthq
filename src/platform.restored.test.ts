@@ -99,6 +99,21 @@ describe('a restored tile', () => {
     await expect(power(oven).handleGetRequest()).resolves.toBe(false)
   })
 
+  it('keeps a Keurig when GE answers the check with nothing', async () => {
+    const keurig = restore('fridge-keurig')
+    platform.unregisterPlatformAccessories = vi.fn()
+    answers.set('/appliance', {
+      items: [
+        { applianceId: 'fridge', type: 'Refrigerator' },
+      ],
+    })
+    answers.set('/appliance/fridge/erd/0x1010', { value: '' })
+    await platform.findDevices()
+
+    expect(platform.unregisterPlatformAccessories).not.toHaveBeenCalled()
+    await expect(power(keurig).handleGetRequest()).rejects.toBe(NO_RESPONSE)
+  })
+
   it('keeps saying No Response for a Keurig whose check was not answered', async () => {
     const keurig = restore('fridge-keurig')
     answers.set('/appliance', {

@@ -39,6 +39,11 @@ const HOT_WATER_STATUS_SAFE_DEFAULT: HotWaterStatus = {
   faulted: false,
 }
 
+/** Is this a value which says something about the hot water, also when that is "not there"? */
+export function isHotWaterStatus(raw: string): boolean {
+  return /^(?:0x)?[0-9A-F]{14,}$/i.test(raw)
+}
+
 export function parseHotWaterStatus(raw: string | undefined): HotWaterStatus {
   if (!raw || typeof raw !== 'string') {
     return HOT_WATER_STATUS_SAFE_DEFAULT

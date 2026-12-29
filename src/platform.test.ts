@@ -279,6 +279,19 @@ describe('smartHQPlatform live ERD cache', () => {
    * naming no appliance and suggesting the plugin be rerun. One owner's log had
    * 89 copies of it in a day (#120).
    */
+  it('should ignore a push without a value', () => {
+    for (const item of [
+      undefined,
+      null,
+      {},
+      { applianceId: 'A' },
+      { applianceId: 'A', erd: '0x1010' },
+    ]) {
+      expect(() => (platform as any).handleErdPush({ kind: 'publish#erd', item })).not.toThrow()
+    }
+    expect(platform.getLiveErd('A', '0x1010')).toBeUndefined()
+  })
+
   it('should hand a push to every accessory of the appliance, not just the first', () => {
     // a fridge and its Keurig sub-accessory share one appliance id
     const fridge = {
