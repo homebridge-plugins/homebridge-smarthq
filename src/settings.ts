@@ -221,6 +221,9 @@ export const KEEPALIVE_TIMEOUT = 30 * 1000
 // server-side recycle (SmartHQ cycles connections about hourly), not a fault
 export const WS_ROUTINE_HOLD_MS = 5 * 60 * 1000
 
+/** The connection is back within this time after such a recycle */
+export const WS_ROUTINE_GAP_MS = 2 * 60 * 1000
+
 /**
  * ⚠️ Axios defaults to no timeout at all, so a connection that opens and then
  * stops responding waits forever rather than failing - one stalled read holds a

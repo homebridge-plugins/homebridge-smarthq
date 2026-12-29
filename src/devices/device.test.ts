@@ -127,6 +127,36 @@ describe('readErd transient network handling', () => {
   })
 })
 
+describe('readErdOrFail for an ERD which the appliance pushes', () => {
+  function makePushedDevice(outdated: boolean) {
+    const device = makeDevice()
+    device.platform.getLastErd = () => '01'
+    device.platform.isLastErdOutdated = () => outdated
+    mockedGet.mockReset().mockRejectedValue({
+      response: { status: 400 },
+    })
+    return device
+  }
+
+  it('gives the last pushed value when GE does not answer it', async () => {
+    await expect(makePushedDevice(false).readErdOrFail('0x5520')).resolves.toBe('01')
+  })
+
+  it('fails instead of showing that value when changes can have been missed', async () => {
+    await expect(makePushedDevice(true).readErdOrFail('0x5520')).rejects.toMatchObject({ hapStatus: -70402 })
+  })
+
+  it('asks GE again, as it can have a value since the push', async () => {
+    const device = makePushedDevice(true)
+    await expect(device.readErdOrFail('0x5520')).rejects.toMatchObject({ hapStatus: -70402 })
+    mockedGet.mockResolvedValue({
+      data: { value: '00' },
+    } as any)
+
+    await expect(device.readErdOrFail('0x5520')).resolves.toBe('00')
+  })
+})
+
 describe('writeErd after a rejected value', () => {
   const badRequest = {
     response: { status: 400 },

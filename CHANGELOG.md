@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Changed
 
 - fix: show no response for a smoker without a live connection, and read it again afterwards
+- fix: do not show an old value as the current one after the live connection to ge was lost
 
 ## v0.11.3 (2026-12-29)
 

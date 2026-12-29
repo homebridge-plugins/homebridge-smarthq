@@ -135,6 +135,14 @@ describe('an oven mode switch that is turned off', () => {
     expect(sent).toEqual([OFF])
   })
 
+  it('stops the oven also when its mode cannot be read', async () => {
+    const { device, sent } = make(SmartHQOven, {}, {})
+    vi.mocked(geApi.get).mockRejectedValue(new Error('GE is down'))
+
+    await device.stopCookModeSwitch(bake)
+    expect(sent).toEqual([OFF])
+  })
+
   it('leaves the oven on when another mode was just started', async () => {
     const { device, sent } = make(SmartHQOven, {
       [COOK_MODE]: cookModePayload(1, 350),

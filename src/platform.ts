@@ -39,7 +39,7 @@ import { SmartHQWaterSoftener } from './devices/waterSoftener.js'
 import { geApi, setGeToken } from './geApi.js'
 import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
 import { endNoResponse, showNoResponse } from './no-response.js'
-import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, WS_ROUTINE_HOLD_MS } from './settings.js'
+import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, WS_ROUTINE_GAP_MS, WS_ROUTINE_HOLD_MS } from './settings.js'
 import { SmartHQV2 } from './smarthqV2.js'
 
 const { find, keyBy } = pkg
@@ -105,6 +105,10 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
   private readonly erdCache: Map<string, Map<string, string>> = new Map()
   /** The same, but kept when the websocket drops: see getLastErd() */
   private readonly lastErds: Map<string, Map<string, string>> = new Map()
+  /** The values in lastErds from before a long time without the websocket, as 'appliance/erd' */
+  private readonly outdatedErds = new Set<string>()
+  /** Since when nothing is pushed. Undefined while the websocket works. */
+  private wsLostAt?: number
 
   /** Set at shutdown, so that nothing new is started on the way out */
   private stopped = false
@@ -255,10 +259,22 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
   /**
    * The last value the appliance pushed for an ERD, also when that was before
    * the websocket dropped. It can be old, so it is only for an ERD which some
-   * models push and never answer: nothing newer can be asked for.
+   * models push and never answer: nothing newer can be asked for. Check
+   * isLastErdOutdated() before it is shown.
    */
   public getLastErd(applianceId: string, erd: string): string | undefined {
     return this.lastErds.get(applianceId)?.get(normaliseErd(erd))
+  }
+
+  /**
+   * Whether that last value can not be shown as the current one: once the websocket
+   * is gone for longer than a routine reconnect takes, and then until the next push.
+   *
+   * ⚠️ Not after every drop. GE closes the websocket about once an hour, and an
+   * appliance which is not used pushes nothing: it would soon always be outdated.
+   */
+  public isLastErdOutdated(applianceId: string, erd: string): boolean {
+    return this.wsIsLongGone() || this.outdatedErds.has(`${applianceId}/${normaliseErd(erd)}`)
   }
 
   /**
@@ -289,7 +305,10 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * here, so later reads stop returning the stale pushed value.
    */
   public storeFreshErd(applianceId: string, erd: string, value: string) {
-    this.setLiveErd(applianceId, erd, value)
+    // Without the websocket nothing would replace it when the appliance changes
+    if (this.wsLostAt === undefined) {
+      this.setLiveErd(applianceId, erd, value)
+    }
   }
 
   private setLiveErd(applianceId: string, erd: string, value: string) {
@@ -298,6 +317,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       applianceErds.set(normaliseErd(erd), value)
       values.set(applianceId, applianceErds)
     }
+    this.outdatedErds.delete(`${applianceId}/${normaliseErd(erd)}`)
   }
 
   /**
@@ -306,10 +326,30 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
    * value is worse than a slow one.
    */
   private clearLiveErds() {
+    this.wsLostAt ??= Date.now()
     if (this.erdCache.size > 0) {
       this.debugLog('Discarding live ERD values while the websocket is down')
       this.erdCache.clear()
     }
+  }
+
+  private wsIsLongGone(): boolean {
+    return this.wsLostAt !== undefined && Date.now() - this.wsLostAt > WS_ROUTINE_GAP_MS
+  }
+
+  /** GE pushes again. After a long time without, the values from before are too old. */
+  private noteLiveUpdates() {
+    if (this.wsLostAt === undefined) {
+      return
+    }
+    if (this.wsIsLongGone()) {
+      for (const [applianceId, erds] of this.lastErds) {
+        for (const erd of erds.keys()) {
+          this.outdatedErds.add(`${applianceId}/${erd}`)
+        }
+      }
+    }
+    this.wsLostAt = undefined
   }
 
   /**
@@ -514,7 +554,11 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
         this.debugLog(`data: ${JSON.stringify(obj)}`)
 
         if (obj?.kind === 'publish#erd') {
+          this.noteLiveUpdates()
           this.handleErdPush(obj)
+        } else if (obj?.kind === 'websocket#subscribe' && obj.success === true) {
+          // Not when it opens: GE can still refuse the subscription
+          this.noteLiveUpdates()
         } else if (obj?.kind === 'websocket#subscribe' && obj.success === false) {
           // SmartHQ sometimes answers the subscribe with "Internal server
           // error" and keeps the socket open. Nothing is pushed on it after

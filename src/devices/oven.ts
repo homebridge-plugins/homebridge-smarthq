@@ -1293,9 +1293,9 @@ export class SmartHQOven extends deviceBase {
   private async stopCookModeSwitch(cookMode: { label: string, mode: number }): Promise<void> {
     // Only stop the oven if this mode is the one actually running - otherwise
     // a switch reverting to off after another mode started would turn the
-    // oven off underneath the user. An oven which does not say its mode is
-    // turned off, as asked.
-    const current = await this.readCookModeForCommand(this.cookModeSwitchErd())
+    // oven off underneath the user. An oven which does not say its mode, or
+    // whose mode cannot be read now, is turned off, as asked.
+    const current = await this.readCookModeForCommand(this.cookModeSwitchErd()).catch(() => undefined)
     if (!current || current.mode === cookMode.mode) {
       this.infoLog(`Turning the oven off from HomeKit (${cookMode.label})`)
       await this.writeCookMode(0, 0, this.cookModeSwitchErd())

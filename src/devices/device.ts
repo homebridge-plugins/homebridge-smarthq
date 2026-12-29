@@ -564,10 +564,28 @@ export abstract class deviceBase {
   /**
    * Read an ERD for a tile, and tell "not reported by this appliance" (undefined)
    * apart from "could not be read now" (throws, which HomeKit shows as No
-   * Response). A value which this model only pushes stays the last pushed one.
+   * Response). A value which this model only pushes stays the last pushed one,
+   * unless changes can have been missed since: then it throws too.
    */
   async readErdOrFail(erd: string): Promise<string | undefined> {
-    return await this.readCurrentErd(erd) ?? this.platform.getLastErd(this.getApplianceId(), erd)
+    const current = await this.readCurrentErd(erd)
+    if (current !== undefined) {
+      return current
+    }
+    const last = this.platform.getLastErd(this.getApplianceId(), erd)
+    if (last !== undefined && this.platform.isLastErdOutdated(this.getApplianceId(), erd)) {
+      await this.debugLog(`ERD ${erd} was last pushed before the live connection was lost, so its value is not known now`)
+      throw noResponse(this.hap)
+    }
+    return last
+  }
+
+  /**
+   * Whether there is no use in asking GE for an ERD. It is asked again once the
+   * appliance has pushed a value, as GE may have refused because it had none yet.
+   */
+  private isUnsupported(erd: string): boolean {
+    return this.unsupportedErds.has(erd) && this.platform.getLastErd(this.getApplianceId(), erd) === undefined
   }
 
   private async readCurrentErd(erd: string): Promise<string | undefined> {
@@ -581,7 +599,7 @@ export abstract class deviceBase {
     }
 
     // Check if we already know this ERD is not supported
-    if (this.unsupportedErds.has(erd)) {
+    if (this.isUnsupported(erd)) {
       return undefined
     }
 
@@ -595,7 +613,7 @@ export abstract class deviceBase {
    * change, and the pushed value is otherwise trusted until the socket drops.
    */
   async readErdFresh(erd: string): Promise<string | undefined> {
-    if (this.unsupportedErds.has(erd)) {
+    if (this.isUnsupported(erd)) {
       return undefined
     }
     const value = await this.readErdFromApi(erd).catch(() => undefined)

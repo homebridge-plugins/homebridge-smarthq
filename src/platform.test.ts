@@ -718,6 +718,61 @@ describe('websocket drop logging', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
+  /**
+   * Some ERDs are pushed and never answered. The last pushed value was shown for
+   * ever, also when the websocket had been down for hours.
+   */
+  describe('and the last value of an ERD which is only pushed', () => {
+    const COOKTOP = '0x5520'
+    const send = (message: object) => wsInstances.at(-1).emit('message', Buffer.from(JSON.stringify(message)))
+    const subscribed = () => send({ kind: 'websocket#subscribe', success: true })
+    const push = () => send({
+      kind: 'publish#erd',
+      item: { applianceId: 'range', erd: COOKTOP, value: '01' },
+    })
+    const outdated = () => (platform as any).isLastErdOutdated('range', COOKTOP)
+
+    beforeEach(async () => {
+      await (platform as any).connectWebSocket()
+      wsInstances.at(-1).emit('open')
+      subscribed()
+      push()
+    })
+
+    it('stays the current one during a routine reconnect', async () => {
+      wsInstances.at(-1).emit('close', 0, Buffer.from('server recycle'))
+      await vi.advanceTimersByTimeAsync(30 * 1000)
+      expect(outdated()).toBe(false)
+      wsInstances.at(-1).emit('open')
+      subscribed()
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+      expect(outdated()).toBe(false)
+      expect(platform.getLastErd('range', COOKTOP)).toBe('01')
+    })
+
+    it('is outdated after a long time without the websocket, until the next push', async () => {
+      wsInstances.at(-1).emit('close', 0, Buffer.from('server recycle'))
+      await vi.advanceTimersByTimeAsync(30 * 1000)
+      // Opening is not enough: GE refuses the subscription for a while
+      wsInstances.at(-1).emit('open')
+      wsInstances.at(-1).emit('close', 0, Buffer.from('refused'))
+      await vi.advanceTimersByTimeAsync(100 * 1000)
+      expect(outdated()).toBe(true)
+      subscribed()
+      expect(outdated()).toBe(true)
+
+      push()
+      expect(outdated()).toBe(false)
+    })
+
+    it('does not keep an answer as the live value while nothing is pushed', () => {
+      wsInstances.at(-1).emit('close', 0, Buffer.from('server recycle'))
+      platform.storeFreshErd('range', COOKTOP, '00')
+
+      expect(platform.getLiveErd('range', COOKTOP)).toBeUndefined()
+    })
+  })
+
   it('still warns when the socket could not hold', async () => {
     await dropAfter(5 * 1000)
 

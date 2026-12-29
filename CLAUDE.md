@@ -37,7 +37,7 @@ Appliance state is addressed by ERD codes — hex identifiers like `'0x7003'` ma
 
 `writeErd` throws when a write fails. Do not catch that in a handler (or throw it again), as it is what makes HomeKit and Matter show the command as failed.
 
-Use `readErdOrFail` for everything a tile shows. It throws for a failed read, which HomeKit shows as No Response: an oven must not look off because GE had a problem. `undefined` from it means that the appliance does not report the value. For a value that a model pushes but never answers, it gives the last pushed one (`getLastErd`). Do not catch its error in an `onGet`.
+Use `readErdOrFail` for everything a tile shows. It throws for a failed read, which HomeKit shows as No Response: an oven must not look off because GE had a problem. `undefined` from it means that the appliance does not report the value. For a value that a model pushes but never answers, it gives the last pushed one (`getLastErd`), and throws when that one is too old: once the websocket is down for more than two minutes, and then until the next push (`isLastErdOutdated`). Do not catch its error in an `onGet`.
 
 `readErd` never throws and gives `undefined` in all these cases, so it is only for the plugin's own work, such as timers. Code outside a HomeKit or Matter handler that calls `readErdOrFail` or `writeErd` must catch the error, as an unhandled rejection stops Homebridge.
 
