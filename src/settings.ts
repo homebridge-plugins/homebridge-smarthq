@@ -218,6 +218,9 @@ export const OAUTH2_REDIRECT_URI = 'brillion.4e617a766474657344444e562b5935566e5
 export const API_URL = 'https://api.brillion.geappliances.com/v1/'
 export const KEEPALIVE_TIMEOUT = 30 * 1000
 
+/** So many pings without any message back mean that the live connection is dead */
+export const WS_MAX_UNANSWERED_PINGS = 2
+
 // A websocket that held at least this long before closing is a routine
 // server-side recycle (SmartHQ cycles connections about hourly), not a fault
 export const WS_ROUTINE_HOLD_MS = 5 * 60 * 1000

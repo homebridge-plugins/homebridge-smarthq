@@ -39,7 +39,7 @@ import { SmartHQWaterSoftener } from './devices/waterSoftener.js'
 import { geApi, setGeToken } from './geApi.js'
 import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
 import { endNoResponse, showNoResponse } from './no-response.js'
-import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, WS_ROUTINE_GAP_MS, WS_ROUTINE_HOLD_MS } from './settings.js'
+import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, WS_MAX_UNANSWERED_PINGS, WS_ROUTINE_GAP_MS, WS_ROUTINE_HOLD_MS } from './settings.js'
 import { SmartHQV2 } from './smarthqV2.js'
 
 const { find, keyBy } = pkg
@@ -540,9 +540,11 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     try {
       const wssData = await geApi.get('/websocket')
 
-      const connection = new ws(wssData.data.endpoint)
+      const connection = new ws(wssData.data.endpoint, { handshakeTimeout: API_TIMEOUT_MS })
+      let unansweredPings = 0
 
       connection.on('message', (data) => {
+        unansweredPings = 0
         // A malformed frame should never take down the connection handler
         let obj: any
         try {
@@ -621,17 +623,24 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
           }),
         )
 
-        this.wsKeepAliveTimer = setInterval(
-          () =>
-            connection.send(
-              JSON.stringify({
-                kind: 'websocket#ping',
-                id: 'keepalive-ping',
-                action: 'ping',
-              }),
-            ),
-          KEEPALIVE_TIMEOUT,
-        )
+        this.wsKeepAliveTimer = setInterval(() => {
+          // GE answers every ping. After a router problem the socket can stay open
+          // while nothing comes in, and old values then look like the current ones.
+          if (unansweredPings >= WS_MAX_UNANSWERED_PINGS) {
+            this.debugLog('SmartHQ does not answer on the live connection any more, so it is opened again')
+            // Not close(), as that waits for an answer first
+            connection.terminate()
+            return
+          }
+          unansweredPings++
+          connection.send(
+            JSON.stringify({
+              kind: 'websocket#ping',
+              id: 'keepalive-ping',
+              action: 'ping',
+            }),
+          )
+        }, KEEPALIVE_TIMEOUT)
       })
     } catch (e: any) {
       await this.errorLog(`discoverDevices, Failed to get Websocket Data, Error Message: ${e.message ?? e}, Submit Bugs Here: https://bit.ly/smarthq-bug-report`)

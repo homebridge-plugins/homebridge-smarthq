@@ -32,13 +32,24 @@ const wsInstances: any[] = []
 vi.mock('ws', async () => {
   const { EventEmitter } = await import('node:events')
   class FakeWs extends EventEmitter {
-    constructor() {
+    silent = false
+
+    constructor(readonly endpoint: string, readonly options?: { handshakeTimeout?: number }) {
       super()
       wsInstances.push(this)
     }
 
-    send() {}
+    // GE answers a ping like this
+    send(text: string) {
+      if (!this.silent && JSON.parse(text).kind === 'websocket#ping') {
+        this.emit('message', Buffer.from(JSON.stringify({ kind: 'websocket#pong', id: 'keepalive-ping' })))
+      }
+    }
+
     close() {}
+    terminate() {
+      this.emit('close', 1006, Buffer.from(''))
+    }
   }
   return { default: FakeWs }
 })
@@ -716,6 +727,61 @@ describe('websocket drop logging', () => {
     socket.emit('message', Buffer.from(JSON.stringify({ kind: 'websocket#subscribe', success: true })))
 
     expect(close).not.toHaveBeenCalled()
+  })
+
+  /**
+   * After a router problem the socket can stay open while nothing comes in. The
+   * last values were then shown as the current ones for many minutes.
+   */
+  describe('and a socket on which nothing comes in', () => {
+    const LIGHT = '0x5105'
+    const send = (message: object) => wsInstances.at(-1).emit('message', Buffer.from(JSON.stringify(message)))
+
+    async function open() {
+      await (platform as any).connectWebSocket()
+      const socket = wsInstances.at(-1)
+      socket.silent = true
+      const ping = vi.spyOn(socket, 'send')
+      socket.emit('open')
+      ping.mockClear()
+      send({
+        kind: 'publish#erd',
+        item: { applianceId: 'range', erd: LIGHT, value: '01' },
+      })
+      return ping
+    }
+
+    it('is opened again, and its values are not used any more', async () => {
+      const ping = await open()
+      await vi.advanceTimersByTimeAsync(60 * 1000)
+      expect(ping).toHaveBeenCalledTimes(2)
+      expect(platform.getLiveErd('range', LIGHT)).toBe('01')
+
+      await vi.advanceTimersByTimeAsync(30 * 1000)
+      expect(platform.getLiveErd('range', LIGHT)).toBeUndefined()
+      expect(wsInstances).toHaveLength(1)
+
+      await vi.advanceTimersByTimeAsync(30 * 1000)
+      expect(wsInstances).toHaveLength(2)
+      expect(ping).toHaveBeenCalledTimes(2)
+    })
+
+    it('stays when GE answers the pings, also when one answer is lost', async () => {
+      await open()
+      for (let minute = 0; minute < 60; minute++) {
+        await vi.advanceTimersByTimeAsync(60 * 1000)
+        send({ kind: 'websocket#pong', id: 'keepalive-ping' })
+      }
+
+      expect(wsInstances).toHaveLength(1)
+      expect(platform.getLiveErd('range', LIGHT)).toBe('01')
+    })
+
+    it('does not wait for ever when it never opens', async () => {
+      await (platform as any).connectWebSocket()
+
+      expect(wsInstances.at(-1).options?.handshakeTimeout).toBe(20 * 1000)
+    })
   })
 
   /**

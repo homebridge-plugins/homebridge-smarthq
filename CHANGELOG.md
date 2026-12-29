@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. This projec
 - chore(deps): update the antfu eslint config to v11
 - fix: keep the probe tile of an oven, and its automations, when the probe is unplugged
 - feat: add a setting to remove the probe tile of an oven
+- fix: notice within two minutes when the live connection to ge stopped working
 
 ## v0.11.5 (2026-12-29)
 
