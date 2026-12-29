@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. This projec
 - feat: add a setting to remove the probe tile of an oven
 - fix: notice within two minutes when the live connection to ge stopped working
 - fix: show no response instead of no leak when a water filter reports nothing about leaks
+- fix: show no response instead of off when an oven does not give its state
 
 ## v0.11.5 (2026-12-29)
 

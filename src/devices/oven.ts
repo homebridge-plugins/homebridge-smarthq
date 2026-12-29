@@ -480,8 +480,8 @@ export class SmartHQOven extends deviceBase {
         validValues: [0, 1, 3],
       })
       .onGet(async () => {
-        const cookMode = await this.readCookMode()
-        return cookMode && cookMode.mode !== 0
+        const cookMode = await this.readCookModeToShow()
+        return cookMode.mode !== 0
           ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
           : this.platform.Characteristic.TargetHeatingCoolingState.OFF
       })
@@ -894,8 +894,8 @@ export class SmartHQOven extends deviceBase {
           validValues: [0, 1, 3],
         })
         .onGet(async () => {
-          const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          return current && current.mode !== 0
+          const current = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+          return current.mode !== 0
             ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
             : this.platform.Characteristic.TargetHeatingCoolingState.OFF
         })
@@ -913,8 +913,8 @@ export class SmartHQOven extends deviceBase {
     bakeSwitch
       .getCharacteristic(this.platform.Characteristic.On)
       .onGet(async () => {
-        const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-        return !!current && current.mode !== 0
+        const current = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        return current.mode !== 0
       })
       .onSet(async (value: CharacteristicValue) => {
         if (value) {
@@ -986,8 +986,7 @@ export class SmartHQOven extends deviceBase {
    * Whether the lower cavity is currently cooking (any non-zero state).
    */
   private async isLowerOvenRunning(): Promise<boolean> {
-    const r = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_CURRENT_STATE)
-    return !!r && Number.parseInt(r, 16) !== 0
+    return this.isRunning(ERD_TYPES.LOWER_OVEN_CURRENT_STATE)
   }
 
   /**
@@ -1136,6 +1135,19 @@ export class SmartHQOven extends deviceBase {
     return this.parseCookMode(await this.readErdOrFail(erd))
   }
 
+  /**
+   * The same, for what a tile shows. Throws also when the oven does not report
+   * it: some models refuse a read until something changes, and one that is on
+   * would look off until then.
+   */
+  private async readCookModeToShow(erd: string = ERD_TYPES.UPPER_OVEN_COOK_MODE): Promise<{ mode: number, tempF: number }> {
+    const cookMode = await this.readCookMode(erd)
+    if (!cookMode) {
+      throw noResponse(this.hap)
+    }
+    return cookMode
+  }
+
   /** The same, to decide if a command has to be sent. */
   private async readCookModeForCommand(erd: string = ERD_TYPES.UPPER_OVEN_COOK_MODE): Promise<{ mode: number, tempF: number } | undefined> {
     return this.parseCookMode(await this.readErdForCommand(erd))
@@ -1211,8 +1223,8 @@ export class SmartHQOven extends deviceBase {
       service
         .getCharacteristic(this.platform.Characteristic.On)
         .onGet(async () => {
-          const current = await this.readCookMode(this.cookModeSwitchErd())
-          return current?.mode === cookMode.mode
+          const current = await this.readCookModeToShow(this.cookModeSwitchErd())
+          return current.mode === cookMode.mode
         })
         .onSet(async (value: CharacteristicValue) => {
           if (value) {
@@ -1239,8 +1251,8 @@ export class SmartHQOven extends deviceBase {
 
     // Set them from the oven's real mode at startup, so a switch restored from
     // the cache does not sit showing whatever it last happened to be (#111).
-    void this.readCookMode(this.cookModeSwitchErd())
-      .then(cookMode => this.pushCookModeSwitchStates(cookMode?.mode))
+    void this.readCookModeToShow(this.cookModeSwitchErd())
+      .then(cookMode => this.pushCookModeSwitchStates(cookMode.mode))
       .catch(() => this.debugLog('Could not read the cook mode, so the cook mode switches stay as they are'))
   }
 
@@ -1291,8 +1303,16 @@ export class SmartHQOven extends deviceBase {
    * preheat, bake, broil, etc.)
    */
   private async isOvenRunning(): Promise<boolean> {
-    const r = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_CURRENT_STATE)
-    return !!r && Number.parseInt(r, 16) !== 0
+    return this.isRunning(ERD_TYPES.UPPER_OVEN_CURRENT_STATE)
+  }
+
+  /** Throws when the oven does not report it, as in readCookModeToShow() */
+  private async isRunning(erd: string): Promise<boolean> {
+    const r = await this.readErdOrFail(erd)
+    if (!r) {
+      throw noResponse(this.hap)
+    }
+    return Number.parseInt(r, 16) !== 0
   }
 
   /**
@@ -1456,29 +1476,29 @@ export class SmartHQOven extends deviceBase {
           break
         }
         case ERD_TYPES.UPPER_OVEN_COOK_MODE: {
-          const cookMode = await this.readCookMode()
-          if (cookMode && cookMode.mode !== 0 && cookMode.tempF > 0) {
+          const cookMode = await this.readCookModeToShow()
+          if (cookMode.mode !== 0 && cookMode.tempF > 0) {
             this.lastTargetTempF = cookMode.tempF
             this.ovenThermostat?.updateCharacteristic(this.platform.Characteristic.TargetTemperature, fToC(cookMode.tempF))
           }
           this.ovenThermostat?.updateCharacteristic(
             this.platform.Characteristic.TargetHeatingCoolingState,
-            cookMode && cookMode.mode !== 0
+            cookMode.mode !== 0
               ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
               : this.platform.Characteristic.TargetHeatingCoolingState.OFF,
           )
           // Follow a change made anywhere else - the oven's own panel, the
           // SmartHQ app, or a schedule finishing (#111).
           if (this.cookModeSwitchErd() === ERD_TYPES.UPPER_OVEN_COOK_MODE) {
-            this.pushCookModeSwitchStates(cookMode?.mode)
+            this.pushCookModeSwitchStates(cookMode.mode)
           }
           break
         }
         case ERD_TYPES.LOWER_OVEN_COOK_MODE: {
           // The switches only follow the lower cavity when they drive it (#128)
           if (this.cookModeSwitchErd() === ERD_TYPES.LOWER_OVEN_COOK_MODE) {
-            const cookMode = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-            this.pushCookModeSwitchStates(cookMode?.mode)
+            const cookMode = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+            this.pushCookModeSwitchStates(cookMode.mode)
           }
           break
         }

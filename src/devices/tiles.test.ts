@@ -306,6 +306,78 @@ describe('the tiles of an appliance after a restart', () => {
     expect(accessory.services.filter((service: any) => service.displayName === 'Cooktop')).toHaveLength(1)
   })
 
+  /**
+   * Some ovens refuse to have their state read, and only send its changes. One that
+   * was on at the start of Homebridge then looked off.
+   */
+  describe('of an oven that does not give its state', () => {
+    const states = () => {
+      const { Active, CurrentHeatingCoolingState, InUse, On, TargetHeatingCoolingState } = api.hap.Characteristic
+      return [
+        ['Oven', TargetHeatingCoolingState],
+        ['Oven', CurrentHeatingCoolingState],
+        ['Cook Time', Active],
+        ['Cook Time', InUse],
+        ['Appliance Bake', On],
+        ['Lower Oven', TargetHeatingCoolingState],
+        ['Lower Oven', CurrentHeatingCoolingState],
+        ['Lower Oven Bake', On],
+        ['Lower Cook Time', Active],
+        ['Lower Cook Time', InUse],
+      ]
+        .filter(([tile]) => accessory.getService(tile))
+        .map(([tile, type]): [string, any] => [
+          tile,
+          accessory.getService(tile).getCharacteristic(type),
+        ])
+    }
+    const running = {
+      [ERD_TYPES.UPPER_OVEN_COOK_MODE]: '01015E00000000000000000000',
+      [ERD_TYPES.UPPER_OVEN_CURRENT_STATE]: '01',
+      [ERD_TYPES.LOWER_OVEN_CURRENT_STATE]: '01',
+    }
+
+    it.each([
+      ['a lower oven thermostat', doubleOven],
+      ['a lower oven switch', withoutLowerTemperature],
+    ])('say No Response with %s, and not off', async (_name, values) => {
+      erds = {
+        ...values,
+        ...running,
+      }
+      await start(SmartHQOven, { showBakeSwitch: true })
+      expect(states().length).toBeGreaterThanOrEqual(8)
+      for (const [, state] of states()) {
+        expect(Number(await state.handleGetRequest())).toBe(1)
+      }
+
+      for (const erd of [
+        ERD_TYPES.LOWER_OVEN_COOK_MODE,
+        ...Object.keys(running),
+      ]) {
+        delete erds[erd]
+      }
+      for (const [tile, state] of states()) {
+        await expect(state.handleGetRequest(), `${tile} ${state.displayName}`).rejects.toBe(-70402)
+      }
+    })
+
+    it('leave a mode switch as it was at the start', async () => {
+      erds = {
+        ...doubleOven,
+        ...running,
+      }
+      await start(SmartHQOven, { showBakeSwitch: true })
+      const bake = accessory.getService('Appliance Bake').getCharacteristic(api.hap.Characteristic.On)
+      expect(bake.value).toBe(true)
+
+      erds = doubleOven
+      await start(SmartHQOven, { showBakeSwitch: true })
+      expect(bake.value).toBe(true)
+      await expect(bake.handleGetRequest()).rejects.toBe(-70402)
+    })
+  })
+
   /** The sensor said "no leak" for a filter that reports nothing about leaks. */
   it.each([
     ['No Response when it reports nothing about leaks', {}, undefined],
