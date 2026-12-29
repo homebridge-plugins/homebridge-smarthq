@@ -1385,7 +1385,8 @@ export class SmartHQOven extends deviceBase {
     if (!existing && !await this.has_erd_code(ERD_TYPES.COOKTOP_STATUS)) {
       return
     }
-    const cooktopSensor = existing ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Cooktop', 'Cooktop')
+    // Not 'existing': a live update can have added it during the check above
+    const cooktopSensor = this.accessory!.getService('Cooktop') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Cooktop', 'Cooktop')
     this.cooktopSensor = cooktopSensor
     this.setServiceName(cooktopSensor, 'Cooktop')
     cooktopSensor

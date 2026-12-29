@@ -53,6 +53,7 @@ describe('the tiles of an appliance after a restart', () => {
   let accessory: any
   let erds: Record<string, string>
   let failing: (erd: string) => boolean
+  let lastControl: any
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -100,6 +101,7 @@ describe('the tiles of an appliance after a restart', () => {
     }, accessory, device)
     await vi.advanceTimersByTimeAsync(10)
     control.shutdown?.()
+    lastControl = control
     return accessory.services.map((service: any) => service.displayName).sort()
   }
 
@@ -197,6 +199,19 @@ describe('the tiles of an appliance after a restart', () => {
         await expect(tile.handleSetRequest(tile.value)).rejects.toBe(-70402)
       }
     }
+  })
+
+  it('add the Cooktop tile once when a live update comes during the check', async () => {
+    erds = doubleOven
+    failing = erd => erd === ERD_TYPES.COOKTOP_STATUS
+    await start(SmartHQOven)
+    failing = () => false
+    await Promise.all([
+      lastControl.syncCooktopSensor(),
+      lastControl.syncCooktopSensor(),
+    ])
+
+    expect(accessory.services.filter((service: any) => service.displayName === 'Cooktop')).toHaveLength(1)
   })
 
   it('include Smart Dry on a dehumidifier when its read fails', async () => {
