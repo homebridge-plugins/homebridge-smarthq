@@ -42,7 +42,7 @@ export type ErdLookup = (erd: string) => string | undefined
 
 export interface EnergyContext {
   erd: ErdLookup
-  /** For appliances not driven by ERDs (the v2 smoker), whether it is active. */
+  /** For appliances not driven by ERDs (the v2 smoker), whether it is active. Undefined when not known. */
   externalActive?: boolean
 }
 
@@ -59,6 +59,11 @@ export interface EnergyModel {
   replacesSwitch?: string
   /** ERDs the estimate reads; refreshed on the poll and watched on pushes. */
   erds: string[]
+  /**
+   * The ERDs which say if it is on. While none of them gave a value, or one could
+   * not be read, that is not known: the tile must not say Off then.
+   */
+  stateErds?: string[]
   defaults: EnergyProfile
   /**
    * Continuous loads with no on/off of their own (fridge, filter): the tile
@@ -359,6 +364,7 @@ export const washerModel: EnergyModel = {
   subtype: 'WasherRunning',
   replacesSwitch: 'WasherRunning',
   erds: [...LAUNDRY_ERDS, ERD_TYPES.LAUNDRY_WASHER_WASHTEMP_LEVEL],
+  stateErds: [ERD_TYPES.LAUNDRY_MACHINE_STATE],
   defaults: DEFAULT_WASHER_PROFILE,
   estimate: ({ erd }, p) => {
     const s = {
@@ -378,6 +384,7 @@ export const dryerModel: EnergyModel = {
   subtype: 'DryerRunning',
   replacesSwitch: 'DryerRunning',
   erds: [...LAUNDRY_ERDS, ERD_TYPES.LAUNDRY_DRYER_TEMPERATURENEW_OPTION, ERD_TYPES.LAUNDRY_DRYER_TEMPERATURE_OPTION],
+  stateErds: [ERD_TYPES.LAUNDRY_MACHINE_STATE],
   defaults: DEFAULT_DRYER_PROFILE,
   estimate: ({ erd }, p) => {
     const s = {
@@ -408,6 +415,7 @@ export const washerDryerModel: EnergyModel = {
     ERD_TYPES.LAUNDRY_DRYER_TEMPERATURENEW_OPTION,
     ERD_TYPES.LAUNDRY_DRYER_TEMPERATURE_OPTION,
   ],
+  stateErds: [ERD_TYPES.LAUNDRY_MACHINE_STATE],
   defaults: {
     standbyWatts: 2,
     motorWatts: 150,
@@ -443,6 +451,7 @@ export const dishwasherModel: EnergyModel = {
   key: 'dishwasher',
   label: 'Dishwasher',
   erds: [ERD_TYPES.DISHWASHER_OPERATING_MODE, ERD_TYPES.DISHWASHER_CYCLE_STATE],
+  stateErds: [ERD_TYPES.DISHWASHER_OPERATING_MODE],
   defaults: {
     standbyWatts: 1,
     motorWatts: 80,
@@ -529,6 +538,7 @@ export const dishDrawerModel: EnergyModel = {
   key: 'dishDrawer',
   label: 'DishDrawer',
   erds: ['0x3007', '0x3207'],
+  stateErds: ['0x3007', '0x3207'],
   defaults: {
     standbyWatts: 1,
     motorWatts: 60,
@@ -573,6 +583,7 @@ export const cooktopModel: EnergyModel = {
   key: 'cooktop',
   label: 'Cooktop',
   erds: [ERD_TYPES.COOKTOP_STATUS],
+  stateErds: [ERD_TYPES.COOKTOP_STATUS],
   defaults: {
     standbyWatts: 1,
     motorWatts: 0,
@@ -647,6 +658,7 @@ export const ovenModel: EnergyModel = {
     ERD_TYPES.LOWER_OVEN_DISPLAY_TEMPERATURE,
     ERD_TYPES.COOKTOP_STATUS,
   ],
+  stateErds: [ERD_TYPES.UPPER_OVEN_CURRENT_STATE, ERD_TYPES.LOWER_OVEN_CURRENT_STATE, ERD_TYPES.COOKTOP_STATUS],
   defaults: {
     standbyWatts: 3,
     motorWatts: 2500,
@@ -735,6 +747,7 @@ export const hoodModel: EnergyModel = {
   key: 'hood',
   label: 'Hood',
   erds: [ERD_TYPES.HOOD_FAN_SPEED, ERD_TYPES.HOOD_LIGHT_LEVEL],
+  stateErds: [ERD_TYPES.HOOD_FAN_SPEED, ERD_TYPES.HOOD_LIGHT_LEVEL],
   defaults: {
     standbyWatts: 1,
     motorWatts: 250,
@@ -801,6 +814,7 @@ export const keurigModel: EnergyModel = {
   key: 'keurig',
   label: 'Keurig',
   erds: [ERD_TYPES.HOT_WATER_STATUS],
+  stateErds: [ERD_TYPES.HOT_WATER_STATUS],
   defaults: {
     standbyWatts: 1,
     motorWatts: 0,
@@ -828,6 +842,7 @@ export const iceMakerModel: EnergyModel = {
   key: 'iceMaker',
   label: 'Ice Maker',
   erds: [ERD_TYPES.OIM_POWER, ERD_TYPES.OIM_STATUS],
+  stateErds: [ERD_TYPES.OIM_POWER],
   defaults: {
     standbyWatts: 2,
     motorWatts: 15,
@@ -883,6 +898,7 @@ export const airConditionerModel: EnergyModel = {
     ERD_TYPES.AIR_CONDITIONER_AMBIENT_TEMPERATURE,
     ERD_TYPES.AIR_CONDITIONER_TARGET_TEMPERATURE,
   ],
+  stateErds: [ERD_TYPES.AIR_CONDITIONER_POWER_STATUS],
   defaults: {
     standbyWatts: 1,
     motorWatts: 60,
@@ -954,6 +970,7 @@ export const dehumidifierModel: EnergyModel = {
     ERD_TYPES.DHUM_CURRENT_HUMIDITY,
     ERD_TYPES.DHUM_TARGET_HUMIDITY,
   ],
+  stateErds: [ERD_TYPES.AIR_CONDITIONER_POWER_STATUS],
   defaults: {
     standbyWatts: 1,
     motorWatts: 60,
@@ -997,6 +1014,7 @@ export const waterHeaterModel: EnergyModel = {
   key: 'waterHeater',
   label: 'Water Heater',
   erds: [ERD_TYPES.WATER_HEATER_MODE, ERD_TYPES.WATER_HEATER_CURRENT_TEMPERATURE, ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE],
+  stateErds: [ERD_TYPES.WATER_HEATER_CURRENT_TEMPERATURE, ERD_TYPES.WATER_HEATER_TARGET_TEMPERATURE],
   defaults: {
     standbyWatts: 3,
     motorWatts: 0,

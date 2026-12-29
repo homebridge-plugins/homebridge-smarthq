@@ -129,6 +129,7 @@ export interface EnergyHost {
   device: Record<string, any>
   applianceId: string
   refreshRateSeconds: number
+  /** Undefined when the appliance does not report it. Throws when it could not be read. */
   readErd: (erd: string) => Promise<string | undefined>
   store: EnergyStore
   /** Daily kWh and finished cycles, for the settings-page dashboard. */
@@ -140,8 +141,8 @@ export interface EnergyHost {
   warnLog: (...log: any[]) => unknown
   /** Homebridge's api.matter, when present. Only used with energyProtocol 'matter'. */
   matterApi?: any
-  /** For models not driven by ERDs (the v2 smoker). */
-  externalActive?: () => boolean
+  /** For models not driven by ERDs (the v2 smoker). Undefined when not known. */
+  externalActive?: () => boolean | undefined
 }
 
 /** One appliance's live state, as written to smarthq-energy-status.json. */
@@ -236,6 +237,11 @@ export class EnergyMonitor {
   private readonly watched: Set<string>
   private current: EnergyReading
   private wasActive = false
+  /** Whether it is known that the appliance is on or off */
+  private stateKnown: boolean
+  private wasStateKnown = false
+  private readonly failedReads = new Set<string>()
+  private refreshing?: Promise<void>
   private tickTimer?: ReturnType<typeof setInterval>
   private refreshTimer?: ReturnType<typeof setInterval>
   private matterRetryTimer?: ReturnType<typeof setTimeout>
@@ -262,6 +268,7 @@ export class EnergyMonitor {
     // Always-on appliances start On: the Matter tile registers before the first
     // reading arrives, and a fridge should never flash Off
     this.current = { watts: 0, active: model.alwaysOn === true }
+    this.stateKnown = this.isStateKnown()
 
     if (this.protocol === 'matter') {
       // The Matter tile replaces the HAP one; leaving either would show the
@@ -311,6 +318,25 @@ export class EnergyMonitor {
     throw noResponse(this.host.hap)
   }
 
+  private isStateKnown(): boolean {
+    if (this.host.externalActive) {
+      return this.host.externalActive() !== undefined
+    }
+    const erds = (this.model.stateErds ?? []).map(erd => erd.toLowerCase())
+    const missing = erds.filter(erd => !this.values.has(erd))
+    // A single oven never reports a lower one, so only a read which failed counts
+    return erds.length === 0 || (missing.length < erds.length && !missing.some(erd => this.failedReads.has(erd)))
+  }
+
+  /** What the tile shows. Throws while that is not known, and then asks again. */
+  private readActive(): boolean {
+    if (!this.stateKnown) {
+      void this.refresh()
+      throw noResponse(this.host.hap)
+    }
+    return this.current.active
+  }
+
   private removeReplacedSwitch(): void {
     if (!this.model.replacesSwitch) {
       return
@@ -343,9 +369,9 @@ export class EnergyMonitor {
     this.outlet = outlet
 
     outlet.getCharacteristic(Characteristic.On)
-      .onGet(() => this.current.active)
+      .onGet(() => this.readActive())
       .onSet(() => this.refuseCommand())
-    outlet.getCharacteristic(Characteristic.OutletInUse).onGet(() => this.current.active)
+    outlet.getCharacteristic(Characteristic.OutletInUse).onGet(() => this.readActive())
 
     if (!outlet.testCharacteristic(this.eve.Consumption)) {
       outlet.addCharacteristic(this.eve.Consumption)
@@ -376,8 +402,13 @@ export class EnergyMonitor {
       return
     }
     const { Characteristic } = this.host.hap
-    this.outlet.updateCharacteristic(Characteristic.On, this.current.active)
-    this.outlet.updateCharacteristic(Characteristic.OutletInUse, this.current.active)
+    for (const type of [Characteristic.On, Characteristic.OutletInUse]) {
+      if (this.stateKnown) {
+        this.outlet.updateCharacteristic(type, this.current.active)
+      } else {
+        this.outlet.updateCharacteristic(type, noResponse(this.host.hap))
+      }
+    }
     this.outlet.updateCharacteristic(this.eve.Consumption, this.meter.watts as CharacteristicValue)
     this.outlet.updateCharacteristic(this.eve.TotalConsumption, round3(this.meter.totalKwh))
     this.powerSensor?.updateCharacteristic(Characteristic.CurrentAmbientLightLevel, toLux(this.meter.watts))
@@ -483,7 +514,9 @@ export class EnergyMonitor {
       Promise.resolve(api.updateAccessoryState(this.matterUuid, cluster, attributes))
         .catch((error: any) => this.host.debugLog(`Matter ${cluster} update failed: ${error?.message ?? error}`))
     }
-    if (this.lastMatter.onOff !== this.current.active) {
+    // Matter has no way to say "not known". Without an update Homebridge keeps the
+    // state from before the restart, which is a better guess than Off
+    if (this.stateKnown && this.lastMatter.onOff !== this.current.active) {
       this.lastMatter.onOff = this.current.active
       send('onOff', { onOff: this.current.active })
     }
@@ -535,13 +568,26 @@ export class EnergyMonitor {
   }
 
   /** Full re-read of the ERDs the estimate uses (live cache first, then REST). */
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
+    this.refreshing ??= this.readValues().finally(() => {
+      this.refreshing = undefined
+    })
+    return this.refreshing
+  }
+
+  private async readValues(): Promise<void> {
     try {
       for (const erd of this.model.erds) {
-        const value = await this.host.readErd(erd)
-        if (value !== undefined) {
-          this.values.set(erd.toLowerCase(), value)
-          this.lastValueAt = Date.now()
+        const key = erd.toLowerCase()
+        try {
+          const value = await this.host.readErd(erd)
+          this.failedReads.delete(key)
+          if (value !== undefined) {
+            this.values.set(key, value)
+            this.lastValueAt = Date.now()
+          }
+        } catch {
+          this.failedReads.add(key)
         }
       }
       this.recompute()
@@ -559,7 +605,13 @@ export class EnergyMonitor {
 
   private recompute(): void {
     const ctx = this.context()
-    const next = this.model.estimate(ctx, this.profile)
+    const estimated = this.model.estimate(ctx, this.profile)
+    this.stateKnown = estimated.active || this.isStateKnown()
+    // A smoker which loses its connection in the middle of a cook did not finish
+    const next = this.stateKnown || !this.wasStateKnown
+      ? estimated
+      : this.current
+    this.wasStateKnown ||= this.stateKnown
     const now = Date.now()
     const before = this.meter.totalKwh
     const starting = next.active && !this.wasActive
@@ -611,7 +663,9 @@ export class EnergyMonitor {
     const ids = energyIds(this.model)
     let description: string | undefined
     try {
-      description = this.model.describe?.(this.context())
+      description = this.stateKnown
+        ? this.model.describe?.(this.context())
+        : 'State not known'
     } catch {
       description = undefined
     }

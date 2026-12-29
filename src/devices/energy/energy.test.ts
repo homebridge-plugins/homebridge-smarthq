@@ -4,8 +4,10 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ERD_TYPES } from '../../settings.js'
 import {
   airConditionerModel,
+  cooktopModel,
   cooktopWatts,
   DEFAULT_DRYER_PROFILE,
   DEFAULT_WASHER_PROFILE,
@@ -32,6 +34,7 @@ import {
   resolveEnergyProtocol,
   resolveProfile,
   sanitiseHistory,
+  smokerModel,
   toMilliwattHours,
   toMilliwatts,
   washerDryerModel,
@@ -263,13 +266,15 @@ describe('energyStore', () => {
 class FakeCharacteristic {
   static UUID = 'base'
   value: any = 0
+  getHandler?: () => unknown
   setHandler?: () => unknown
   constructor(public displayName = '', public UUID = '', public props: any = {}) {}
   getDefaultValue() {
     return 0
   }
 
-  onGet() {
+  onGet(handler: () => unknown) {
+    this.getHandler = handler
     return this
   }
 
@@ -372,7 +377,7 @@ const hap: any = {
   },
 }
 
-function makeMonitor(erds: Record<string, string>, device: any = {}, opts: { accessory?: any, matterApi?: any, model?: any, store?: EnergyStore, history?: EnergyHistory } = {}) {
+function makeMonitor(erds: Record<string, string>, device: any = {}, opts: { accessory?: any, matterApi?: any, model?: any, store?: EnergyStore, history?: EnergyHistory, failing?: Set<string>, externalActive?: () => boolean | undefined } = {}) {
   const accessory = opts.accessory ?? fakeAccessory()
   const store = opts.store ?? new EnergyStore()
   const monitor = new EnergyMonitor({
@@ -381,9 +386,15 @@ function makeMonitor(erds: Record<string, string>, device: any = {}, opts: { acc
     device: { showEnergy: true, ...device },
     applianceId: 'ABC',
     refreshRateSeconds: 360,
-    readErd: async erd => erds[erd] ?? erds[erd.toLowerCase()],
+    readErd: async (erd) => {
+      if (opts.failing?.has(erd)) {
+        throw new Error('GE does not answer')
+      }
+      return erds[erd] ?? erds[erd.toLowerCase()]
+    },
     store,
     history: opts.history,
+    externalActive: opts.externalActive,
     name: 'Laundry Washer',
     infoLog: () => {},
     debugLog: () => {},
@@ -475,6 +486,101 @@ describe('energyMonitor over HAP', () => {
     const { monitor } = makeMonitor({ '0x2000': '01' }, {}, { store })
     expect(monitor.totalKwh).toBe(12.5)
     monitor.shutdown()
+  })
+
+  /** The oven could be hot after a restart, and the tile said Off. */
+  describe('while it is not known if the appliance is on', () => {
+    const STATE = ERD_TYPES.UPPER_OVEN_CURRENT_STATE
+    const LOWER_STATE = ERD_TYPES.LOWER_OVEN_CURRENT_STATE
+    const { COOKTOP_STATUS } = ERD_TYPES
+    const tile = (accessory: any, label: string) => {
+      const outlet = accessory.getServiceById('outlet', `${label}Energy`)!
+      return [Characteristic.On, Characteristic.OutletInUse].map(type => outlet.getCharacteristic(type))
+    }
+    const expectNoResponse = (accessory: any, label: string) => {
+      for (const shown of tile(accessory, label)) {
+        expect(shown.value).toBeInstanceOf(hap.HapStatusError)
+        expect(() => shown.getHandler!()).toThrow(hap.HapStatusError)
+      }
+    }
+    const expectActive = (accessory: any, label: string, active: boolean) => {
+      for (const shown of tile(accessory, label)) {
+        expect(shown.value).toBe(active)
+        expect(shown.getHandler!()).toBe(active)
+      }
+    }
+
+    it.each([
+      ['Oven', ovenModel, STATE],
+      ['Cooktop', cooktopModel, COOKTOP_STATUS],
+      ['Dishwasher', dishwasherModel, ERD_TYPES.DISHWASHER_OPERATING_MODE],
+    ])('says No Response for the %s, and shows its state once it is reported', async (label, model, erd) => {
+      const { monitor, accessory } = makeMonitor({}, {}, { model })
+      expect(() => tile(accessory, label)[0].getHandler!()).toThrow(hap.HapStatusError)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expectNoResponse(accessory, label)
+      expect(monitor.status().description).toBe('State not known')
+
+      monitor.onErdUpdate(erd, '00')
+      expectActive(accessory, label, false)
+      monitor.shutdown()
+    })
+
+    it.each([
+      ['oven', LOWER_STATE],
+      ['cooktop', COOKTOP_STATUS],
+    ])('counts a failed read of the %s of a range, but not one that it does not have', async (_name, erd) => {
+      const failing = new Set<string>([erd])
+      const { monitor, accessory } = makeMonitor({ [STATE]: '00' }, {}, { model: ovenModel, failing })
+      await vi.advanceTimersByTimeAsync(0)
+      expectNoResponse(accessory, 'Oven')
+
+      // Home asks for the tile, which reads again
+      failing.clear()
+      expect(() => tile(accessory, 'Oven')[0].getHandler!()).toThrow(hap.HapStatusError)
+      await vi.advanceTimersByTimeAsync(0)
+      expectActive(accessory, 'Oven', false)
+      monitor.shutdown()
+    })
+
+    it('says On as soon as one part of a range is on', async () => {
+      const { monitor, accessory } = makeMonitor({ [STATE]: '01' }, {}, {
+        model: ovenModel,
+        failing: new Set([LOWER_STATE]),
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expectActive(accessory, 'Oven', true)
+      monitor.shutdown()
+    })
+
+    it('follows the smoker, and does not finish its cook when the connection is lost', async () => {
+      let active: boolean | undefined
+      const history = new EnergyHistory()
+      const { monitor, accessory } = makeMonitor({}, {}, {
+        model: smokerModel,
+        history,
+        externalActive: () => active,
+      })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expectNoResponse(accessory, 'Smoker')
+
+      active = true
+      await vi.advanceTimersByTimeAsync(30_000)
+      expectActive(accessory, 'Smoker', true)
+      const { watts } = monitor
+
+      active = undefined
+      await vi.advanceTimersByTimeAsync(90_000)
+      expectNoResponse(accessory, 'Smoker')
+      expect(monitor.watts).toBe(watts)
+      expect(monitor.status().cycle).toBeDefined()
+
+      active = false
+      await vi.advanceTimersByTimeAsync(30_000)
+      expectActive(accessory, 'Smoker', false)
+      expect(monitor.status().cycle).toBeUndefined()
+      monitor.shutdown()
+    })
   })
 
   it('removes its services when the option is switched off', () => {
@@ -584,6 +690,18 @@ describe('energyMonitor over Matter', () => {
     erds['0x2001'] = '05'
     monitor.onErdUpdate('0x2001', '05')
     expect(matter.last('electricalPowerMeasurement')).toEqual({ activePower: 402_000 })
+    monitor.shutdown()
+  })
+
+  it('sends no Off to the tile while it is not known if the oven is on', async () => {
+    const matter = fakeMatterApi()
+    const { monitor } = makeMonitor({}, { energyProtocol: 'matter' }, { matterApi: matter, model: ovenModel })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(matter.registered).toHaveLength(1)
+    expect(matter.last('onOff')).toBeUndefined()
+
+    monitor.onErdUpdate(ERD_TYPES.UPPER_OVEN_CURRENT_STATE, '00')
+    expect(matter.last('onOff')).toEqual({ onOff: false })
     monitor.shutdown()
   })
 

@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: say in homekit that a command to a smoker failed, as it can only be viewed
 - fix: say in homekit that a command failed for every other tile that can only be viewed
 - fix: keep the lower oven tile working when the oven does not give its cook mode at the start
+- fix: show no response instead of off on an energy tile when the state is not known
 
 ## v0.11.5 (2026-12-29)
 

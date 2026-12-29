@@ -869,7 +869,7 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
           device,
           applianceId: device.applianceId!,
           refreshRateSeconds: c.deviceRefreshRate,
-          readErd: erd => control.readErd(erd),
+          readErd: erd => control.readErdOrFail(erd),
           store: this.energyStore,
           history: this.energyHistory,
           name: accessory.displayName,
@@ -878,7 +878,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
           warnLog: (...log) => control.warnLog(...log),
           matterApi: (this.api as any).matter,
           externalActive: model.key === 'smoker'
-            ? () => c.cooking === true
+            ? () => c.stateKnown
+                ? c.cooking === true
+                : undefined
             : undefined,
         }, model)
       } catch (error: any) {
