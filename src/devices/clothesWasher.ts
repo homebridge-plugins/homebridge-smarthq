@@ -1,14 +1,17 @@
-import type { PlatformAccessory } from 'homebridge'
+import type { PlatformAccessory, Service } from 'homebridge'
 
 import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext } from '../settings.js'
 
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
+import { LaundryLiveUpdates } from './laundryLive.js'
 
 export class SmartHQClothesWasher extends deviceBase {
   // Updates
   deviceStatus: any
+
+  private liveUpdates?: LaundryLiveUpdates
 
   // Matter support override flag
   private useMatterOverride: boolean = false
@@ -34,8 +37,6 @@ export class SmartHQClothesWasher extends deviceBase {
     } else {
       this.initializeHAP()
     }
-
-    // Start periodic refresh
   }
 
   /**
@@ -178,11 +179,13 @@ export class SmartHQClothesWasher extends deviceBase {
     // Optional read-only running switch, a simple on/off tile for automations
     // and a clear visual in the Home app (#60)
     const existingRunningSwitch = this.accessory!.getServiceById(this.platform.Service.Switch, 'WasherRunning')
+    let shownRunningSwitch: Service | undefined
     if (this.device.showEnergy) {
       // The platform's energy tile takes over this switch (devices/energy)
     } else if (this.device.showRunningSwitch) {
       const runningSwitch = existingRunningSwitch ?? this.accessory!.addService(this.platform.Service.Switch, 'Washer Running', 'WasherRunning')
       this.setServiceName(runningSwitch, 'Washer Running')
+      shownRunningSwitch = runningSwitch
       runningSwitch
         .getCharacteristic(this.platform.Characteristic.On)
         .onGet(async () => {
@@ -365,5 +368,26 @@ export class SmartHQClothesWasher extends deviceBase {
         }
         return false
       })
+
+    this.liveUpdates = new LaundryLiveUpdates({
+      runningSwitch: shownRunningSwitch,
+      valve: washerValve,
+      doorLock,
+      door: doorSensor,
+      cycle: cycleSensor,
+    }, {
+      Characteristic: this.platform.Characteristic,
+      read: erd => this.readErdOrFail(erd),
+      cycleNeedsCode: true,
+    })
+  }
+
+  /**
+   * Reflect pushed ERD changes in HomeKit as they happen
+   */
+  onErdUpdate(erd: string, value: string): void {
+    void this.liveUpdates?.show(erd, value).catch((error: any) => {
+      this.debugLog(`Live update for ${erd} failed: ${error?.message ?? error}`)
+    })
   }
 }

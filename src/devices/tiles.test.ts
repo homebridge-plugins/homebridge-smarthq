@@ -503,6 +503,123 @@ describe('the tiles of an appliance after a restart', () => {
     })
   })
 
+  /** They only changed when somebody opened the Home app, so no automation ran. */
+  describe.each([
+    ['a washer', 'Washer', SmartHQClothesWasher],
+    ['a dryer', 'Dryer', SmartHQClothesDryer],
+    ['a washer dryer', 'Washer/Dryer', SmartHQCombinationWasherDryer],
+  ])('of %s follow the machine', (_name, label, Device) => {
+    const idle = {
+      [ERD_TYPES.LAUNDRY_MACHINE_STATE]: '00',
+      [ERD_TYPES.LAUNDRY_CYCLE]: '08',
+      [ERD_TYPES.LAUNDRY_TIME_REMAINING]: '0000',
+      [ERD_TYPES.LAUNDRY_DOOR]: '01',
+      [ERD_TYPES.LAUNDRY_DOOR_LOCK]: '00',
+    }
+    const push = async (erd: string, value: string) => {
+      erds[erd] = value
+      lastControl.onErdUpdate(erd, value)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+    const value = (tile: string, type: string) => accessory.getService(tile).getCharacteristic(api.hap.Characteristic[type]).value
+    const shown = () => ({
+      runs: value(`${label} Running`, 'On'),
+      active: value(label, 'Active'),
+      inUse: value(label, 'InUse'),
+      seconds: value(label, 'RemainingDuration'),
+      cycle: value('Cycle Status', 'MotionDetected'),
+    })
+    const stopped = {
+      runs: false,
+      active: 0,
+      inUse: 0,
+      seconds: 0,
+      cycle: false,
+    }
+
+    beforeEach(async () => {
+      erds = { ...idle }
+      await start(Device, { showRunningSwitch: true })
+    })
+
+    it('when it starts and stops', async () => {
+      erds[ERD_TYPES.LAUNDRY_TIME_REMAINING] = '0E10'
+      await push(ERD_TYPES.LAUNDRY_MACHINE_STATE, '02')
+      expect(shown()).toEqual({
+        runs: true,
+        active: 1,
+        inUse: 1,
+        seconds: 3600,
+        cycle: true,
+      })
+      await push(ERD_TYPES.LAUNDRY_TIME_REMAINING, '0DD4')
+      expect(shown().seconds).toBe(3540)
+
+      await push(ERD_TYPES.LAUNDRY_MACHINE_STATE, '04') // the cycle is complete
+      expect(shown()).toEqual(stopped)
+    })
+
+    it('when its door opens and locks', async () => {
+      const door = () => value(`${label} Door`, 'ContactSensorState')
+      const lock = () => [
+        value(`${label} Door Lock`, 'LockCurrentState'),
+        value(`${label} Door Lock`, 'LockTargetState'),
+      ]
+      await push(ERD_TYPES.LAUNDRY_DOOR, '00')
+      expect(door()).toBe(1)
+      await push(ERD_TYPES.LAUNDRY_DOOR, '01')
+      expect(door()).toBe(0)
+      await push(ERD_TYPES.LAUNDRY_DOOR_LOCK, '01')
+      expect(lock()).toEqual([1, 1])
+      await push(ERD_TYPES.LAUNDRY_DOOR_LOCK, '00')
+      expect(lock()).toEqual([0, 0])
+    })
+
+    it('also when a slow answer comes after a newer update', async () => {
+      const read = lastControl.readErdOrFail.bind(lastControl)
+      let answer = () => {}
+      lastControl.readErdOrFail = async (erd: string) => {
+        const current = await read(erd)
+        if (erd === ERD_TYPES.LAUNDRY_TIME_REMAINING && current === '0E10') {
+          await new Promise<void>((resolve) => {
+            answer = resolve
+          })
+        }
+        return current
+      }
+      erds[ERD_TYPES.LAUNDRY_TIME_REMAINING] = '0E10'
+      await push(ERD_TYPES.LAUNDRY_MACHINE_STATE, '02')
+      await push(ERD_TYPES.LAUNDRY_MACHINE_STATE, '04')
+      answer()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(shown()).toEqual(stopped)
+    })
+
+    it.each([
+      ['machine state', ERD_TYPES.LAUNDRY_MACHINE_STATE],
+      ['cycle', ERD_TYPES.LAUNDRY_CYCLE],
+    ])('with its cycle, also when the time left is pushed during a slow answer for the %s', async (_slow, slow) => {
+      const read = lastControl.readErdOrFail.bind(lastControl)
+      lastControl.readErdOrFail = async (erd: string) => {
+        const current = await read(erd)
+        if (erd === slow) {
+          await new Promise(resolve => setTimeout(resolve, 1000))
+        }
+        return current
+      }
+      await push(ERD_TYPES.LAUNDRY_MACHINE_STATE, '02')
+      await push(ERD_TYPES.LAUNDRY_TIME_REMAINING, '0DD4')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(shown()).toEqual({
+        runs: true,
+        active: 1,
+        inUse: 1,
+        seconds: 3540,
+        cycle: true,
+      })
+    })
+  })
+
   /** The sensor said "no leak" for a filter that reports nothing about leaks. */
   it.each([
     ['No Response when it reports nothing about leaks', {}, undefined],

@@ -1,10 +1,11 @@
-import type { PlatformAccessory } from 'homebridge'
+import type { PlatformAccessory, Service } from 'homebridge'
 
 import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext } from '../settings.js'
 
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
+import { LaundryLiveUpdates } from './laundryLive.js'
 import { combinationCycleName, combinationSubCycleName, isLaundryRunningState } from './laundryNames.js'
 
 /**
@@ -26,6 +27,8 @@ export { combinationCycleName, combinationSubCycleName, isLaundryRunningState }
 export class SmartHQCombinationWasherDryer extends deviceBase {
   // Updates
   deviceStatus: any
+
+  private liveUpdates?: LaundryLiveUpdates
 
   // Matter support override flag
   private useMatterOverride: boolean = false
@@ -194,11 +197,13 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
     // Optional read-only running switch, a simple on/off tile for automations
     // and a clear visual in the Home app (#60)
     const existingRunningSwitch = this.accessory!.getServiceById(this.platform.Service.Switch, 'WasherDryerRunning')
+    let shownRunningSwitch: Service | undefined
     if (this.device.showEnergy) {
       // The platform's energy tile takes over this switch (devices/energy)
     } else if (this.device.showRunningSwitch) {
       const runningSwitch = existingRunningSwitch ?? this.accessory!.addService(this.platform.Service.Switch, 'Washer/Dryer Running', 'WasherDryerRunning')
       this.setServiceName(runningSwitch, 'Washer/Dryer Running')
+      shownRunningSwitch = runningSwitch
       runningSwitch
         .getCharacteristic(this.platform.Characteristic.On)
         .onGet(async () => {
@@ -334,5 +339,26 @@ export class SmartHQCombinationWasherDryer extends deviceBase {
         this.infoLog(`Washer/Dryer Cycle: ${label || 'Running'}`)
         return true // Motion detected whenever the machine is running
       })
+
+    this.liveUpdates = new LaundryLiveUpdates({
+      runningSwitch: shownRunningSwitch,
+      valve: machineValve,
+      doorLock,
+      door: doorSensor,
+      cycle: cycleSensor,
+    }, {
+      Characteristic: this.platform.Characteristic,
+      read: erd => this.readErdOrFail(erd),
+      cycleNeedsCode: false,
+    })
+  }
+
+  /**
+   * Reflect pushed ERD changes in HomeKit as they happen
+   */
+  onErdUpdate(erd: string, value: string): void {
+    void this.liveUpdates?.show(erd, value).catch((error: any) => {
+      this.debugLog(`Live update for ${erd} failed: ${error?.message ?? error}`)
+    })
   }
 }
