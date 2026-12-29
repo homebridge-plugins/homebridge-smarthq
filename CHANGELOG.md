@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Changed
 
 - fix: do not say in the log that appliances use matter, as only the energy tiles can
+- chore(deps): dependency updates
 
 ## v0.11.4 (2026-12-29)
 
