@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 
-## v0.11.6 (Pending Release)
+## v0.12.0 (Pending Release)
 
 ### Changed
 
@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show no response instead of 0 or an old value when an oven gives no temperature
 - fix: keep other changed settings when an ice maker option is saved on the settings page
 - fix: warn in the log when the login accepts new terms of ge for the user
+- chore(deps): dependency updates
 
 ## v0.11.5 (2026-12-29)
 
