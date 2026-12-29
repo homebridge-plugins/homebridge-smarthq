@@ -97,13 +97,13 @@ export interface devicesConfig {
 // Decoding of HOT_WATER_STATUS (0x1010) follows simbaja/gehome — see
 // gehomesdk/erd/converters/fridge/hot_water_status_converter.py
 // Research notes are attached to the pull request (#95).
-export type ErdHotWaterStatusValue
-  = | 'NOT_HEATING'
-    | 'HEATING'
-    | 'READY'
-    | 'FAULT_NEED_CLEARED'
-    | 'FAULT_LOCKED_OUT'
-    | 'NA'
+export type ErdHotWaterStatusValue =
+  | 'NOT_HEATING'
+  | 'HEATING'
+  | 'READY'
+  | 'FAULT_NEED_CLEARED'
+  | 'FAULT_LOCKED_OUT'
+  | 'NA'
 
 export type ErdPodStatusValue = 'REPLACE' | 'READY' | 'NA'
 
