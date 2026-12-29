@@ -42,12 +42,63 @@ export async function refreshAccessToken(refresh_token: string) {
   return client.grant({ refresh_token, grant_type: 'refresh_token' })
 }
 
-export default async function getAccessToken(username: string, password: string, region?: string, mfaCode?: string) {
+function isTermsPage(html: unknown): html is string {
+  return typeof html === 'string' && html.includes('Almost Finished') && html.includes('/oauth2/terms/accept')
+}
+
+/**
+ * The links to the terms which the page of GE gives, if any.
+ *
+ * ⚠️ They go in the log, so a link with more than a plain address is left out: it
+ * can hold something of the account or of the login.
+ */
+function termsLinks(html: string): string[] {
+  const page = parseHtml(html)
+  // A short value, such as "on" or "false", says nothing and can be in any address
+  const formValues = page.all('input').map(input => input.value()).filter(value => value.length > 5)
+  const links = page.all('a').flatMap((link) => {
+    const href = link.attr('href')
+    if (!href || !/terms/i.test(`${href} ${link.text()}`) || !URL.canParse(href, LOGIN_URL)) {
+      return []
+    }
+    const { hash, origin, password, pathname, protocol, search, username } = new URL(href, LOGIN_URL)
+    const isPlain = protocol === 'https:' && !search && !hash && !username && !password && /^[\w./-]+$/.test(pathname) && !formValues.some(value => pathname.includes(value))
+    return isPlain
+      ? [origin + pathname]
+      : []
+  })
+  return [
+    ...new Set(links),
+  ]
+}
+
+/**
+ * @param username - of the SmartHQ account
+ * @param password - of the SmartHQ account
+ * @param region - of the account, when GE would guess the wrong one
+ * @param mfaCode - the code which GE sent by email
+ * @param onTermsAccepted - gets the line to log when new terms of GE were accepted for the user
+ */
+export default async function getAccessToken(username: string, password: string, region?: string, mfaCode?: string, onTermsAccepted?: (message: string) => void) {
   const client = await getClient()
 
   // Guards the 2FA challenge handler below: a code is submitted at most once
   // per login attempt, so a wrong/expired code cannot loop forever
   let mfaAttempted = false
+
+  // Once per login, also when GE shows its terms more than once
+  let termsReported = false
+  const reportTerms = (termsHtml: string, answer: { status: number, data?: unknown }) => {
+    // GE refused it, or asks for it again
+    if (termsReported || answer.status >= 400 || isTermsPage(answer.data)) {
+      return
+    }
+    termsReported = true
+    const links = termsLinks(termsHtml)
+    onTermsAccepted?.(`GE has new terms for your SmartHQ account, and the plugin accepted them for you during the login. You can read them in the SmartHQ app or on GE's site${links.length > 0
+      ? `: ${links.join(' , ')}`
+      : ''}`)
+  }
 
   const oauthUrl = client.authorizationUrl()
 
@@ -202,7 +253,7 @@ export default async function getAccessToken(username: string, password: string,
       }
 
       // Terms acceptance page
-      if (respText.includes('Almost Finished') && respText.includes('/oauth2/terms/accept')) {
+      if (isTermsPage(respText)) {
         try {
           const page = parseHtml(respText)
           const termsForm = page.byId('termsform') ?? page.all('form', { name: 'termsform' })[0]
@@ -242,6 +293,7 @@ export default async function getAccessToken(username: string, password: string,
               validateStatus: () => true,
             })
 
+            reportTerms(respText, termsResp)
             const loc = termsResp.headers.location
             const gotCode = tryExtractCodeFromLocation(loc)
             if (gotCode) {
@@ -294,6 +346,7 @@ export default async function getAccessToken(username: string, password: string,
             validateStatus: () => true,
           })
 
+          reportTerms(respText, termsResp)
           const loc = termsResp.headers.location
           const gotCode = tryExtractCodeFromLocation(loc)
           if (gotCode) {

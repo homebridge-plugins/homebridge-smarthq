@@ -154,8 +154,8 @@ describe('getAccessToken with SmartHQ email 2FA', () => {
 describe('getAccessToken with a terms page', () => {
   // The form has neither the id nor the name the login code looks for first, so
   // the fields have to come from the page text
-  const termsPage = (actionsSignature: string) => `<html><head><title>Almost Finished - Web</title></head><body>
-<form id="acceptTerms" accept-charset="utf-8" method="post" action="/oauth2/terms/accept">
+  const termsPage = (actionsSignature: string, links = '', formId = 'acceptTerms') => `<html><head><title>Almost Finished - Web</title></head><body>
+${links}<form id="${formId}" accept-charset="utf-8" method="post" action="/oauth2/terms/accept">
 <input type="hidden" name="signature" value="session-sig"/>
 <input type="hidden" name="login_actions_signature" value=${actionsSignature}>
 <input type="hidden" name="isDeveloper"
@@ -192,6 +192,78 @@ ${csrf}</form></body></html>`
       connected_terms: 'on',
     })
     expect(grant).toHaveBeenCalledWith(expect.objectContaining({ code: 'auth-code' }))
+  })
+
+  const message = 'GE has new terms for your SmartHQ account, and the plugin accepted them for you during the login. You can read them in the SmartHQ app or on GE\'s site'
+  const logIn = async (page: string) => {
+    routes.set('POST /oauth2/g_authenticate', html(page))
+    const { default: getAccessToken } = await import('./getAccessToken.js')
+    const lines: string[] = []
+    const login = getAccessToken('user@example.com', 'secret-pw', undefined, undefined, line => lines.push(line))
+    return { lines, result: await login.catch((e: Error) => e) }
+  }
+
+  // The second is the id which the login looks for first
+  describe.each(['acceptTerms', 'termsform'])('in the form %s', (formId) => {
+    it('says that it accepted the terms', async () => {
+      const { lines } = await logIn(termsPage('"actions-sig"', '', formId))
+
+      expect(posted('/oauth2/terms/accept')).toHaveLength(1)
+      expect(lines).toEqual([message])
+    })
+
+    it('says nothing when GE refused it', async () => {
+      routes.set('POST /oauth2/terms/accept', () => ({ status: 403, data: 'no' }))
+      const { lines, result } = await logIn(termsPage('"actions-sig"', '', formId))
+
+      expect(result).toBeInstanceOf(Error)
+      expect(lines).toEqual([])
+    })
+
+    it('says it once when GE shows a second page with terms', async () => {
+      routes.set('POST /oauth2/terms/accept', () => posted('/oauth2/terms/accept').length > 1
+        ? {
+            status: 302,
+            headers: { location: 'brillion.app://oauth/redirect?code=auth-code' },
+          }
+        : {
+            status: 200,
+            data: termsPage('"actions-sig"', '', formId),
+          })
+
+      expect((await logIn(termsPage('"actions-sig"', '', formId))).lines).toEqual([message])
+    })
+  })
+
+  it('names the links to the terms which the page gives, and nothing of the account', async () => {
+    const { lines } = await logIn(termsPage('"actions-sig"', `
+<a href="https://www.geappliances.com/terms">Terms of Use</a>
+<a href="/connected">Connected <b>Terms</b></a>
+<a href="https://www.geappliances.com/terms">the terms again</a>
+<a href="https://www.geappliances.com/privacy">Privacy</a>
+<a href="https://www.geappliances.com/terms?user=user@example.com">Terms</a>
+<a href="https://www.geappliances.com/terms#session-sig">Terms</a>
+<a href="https://www.geappliances.com/terms;jsessionid=session-sig">Terms</a>
+<a href="https://user:secret-pw@www.geappliances.com/terms">Terms</a>
+<a href="/oauth2/terms/session-sig">Terms</a>
+<a href="https://www.geappliances.com/terms/user@example.com">Terms</a>
+<a href="https://www.geappliances.com/terms/user%40example.com">Terms</a>
+<a href="javascript:showTerms()">Terms</a>
+<a>Terms</a>`))
+
+    expect(lines).toEqual([`${message}: https://www.geappliances.com/terms , https://accounts.brillion.geappliances.com/connected`])
+  })
+
+  it('says nothing about terms when GE asks for none', async () => {
+    routes.set('POST /oauth2/g_authenticate', () => ({
+      status: 302,
+      headers: { location: 'brillion.app://oauth/redirect?code=auth-code' },
+    }))
+    const { default: getAccessToken } = await import('./getAccessToken.js')
+    const onTermsAccepted = vi.fn()
+    await getAccessToken('user@example.com', 'secret-pw', undefined, undefined, onTermsAccepted)
+
+    expect(onTermsAccepted).not.toHaveBeenCalled()
   })
 })
 

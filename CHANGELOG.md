@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show at once in homekit when a washer or dryer starts, stops or is opened
 - fix: show no response instead of 0 or an old value when an oven gives no temperature
 - fix: keep other changed settings when an ice maker option is saved on the settings page
+- fix: warn in the log when the login accepts new terms of ge for the user
 
 ## v0.11.5 (2026-12-29)
 

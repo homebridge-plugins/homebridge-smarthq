@@ -27,6 +27,7 @@
             "type": "string",
             "title": "Password",
             "placeholder": "***************",
+            "description": "The plugin logs in to SmartHQ with this. When GE asks you to accept new terms during the login, the plugin accepts them for you and writes a warning in the log. You can read the terms in the SmartHQ app or on GE's site.",
             "x-schema-form": {
               "type": "password"
             }

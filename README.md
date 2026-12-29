@@ -19,6 +19,7 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
 
 - This plugin allows you to view and control your [SmartHQ](https://www.geappliances.com/connect) appliances within HomeKit. The plugin:
   - requires your SmartHQ account credentials to work
+  - accepts new terms of GE for you when GE asks for that during the login, and writes a warning in the log each time. You can read the terms in the SmartHQ app or on GE's site
   - connects to the SmartHQ cloud to discover and control your appliances
 
 ### Prerequisites

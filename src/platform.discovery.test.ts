@@ -115,6 +115,19 @@ describe('looking for the appliances', () => {
     expect(requests('/appliance')).toBe(1)
   })
 
+  it.each(['standard', 'none'])('warns when the login accepted new terms of GE, with the logging on %s', async (logging) => {
+    platform.platformLogging = logging
+    vi.mocked(getAccessToken).mockImplementation(async (_username, _password, _region, _mfaCode, onTermsAccepted) => {
+      onTermsAccepted?.('GE has new terms')
+      return { access_token: 'token', refresh_token: 'refresh', expires_in: 86400 } as any
+    })
+    await platform.logIn('u', 'p')
+
+    expect(vi.mocked(log.warn).mock.calls).toEqual([
+      ['GE has new terms'],
+    ])
+  })
+
   it('looks again after GE could not be reached for the login', async () => {
     vi.mocked(getAccessToken).mockRejectedValueOnce(unreachable())
 

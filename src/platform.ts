@@ -409,7 +409,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
       throw new Error('the login was refused before, so this waits for a restart of Homebridge')
     }
     try {
-      return await getAccessToken(username, password, this.config.options?.region, mfaCode)
+      // Not warnLog(), which says nothing when the logging is turned off: this was
+      // accepted in the name of the user, so they always have to hear of it
+      return await getAccessToken(username, password, this.config.options?.region, mfaCode, message => this.log.warn(message))
     } catch (e) {
       this.loginRefused = !isConnectionProblem(e)
       if (this.loginRefused) {
