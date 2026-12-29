@@ -7,6 +7,7 @@ import type { PlatformAccessory, Service } from 'homebridge'
 import type { SmartHQPlatform } from '../platform.js'
 import type { devicesConfig, SmartHqContext } from '../settings.js'
 
+import { noResponse } from '../no-response.js'
 import { ERD_TYPES } from '../settings.js'
 import { deviceBase } from './device.js'
 
@@ -227,6 +228,9 @@ export class SmartHQWaterFilter extends deviceBase {
   /**
    * Leak validity (0x116e): 01 means a leak has been detected.
    * Flow alert (0x1169): any of the low three bits set means a flow alert.
+   *
+   * Some filters report only one of the two. Throws when a filter reports
+   * neither, as nobody knows then whether there is a leak.
    */
   private async isLeakDetected(): Promise<boolean> {
     const leak = await this.readErdOrFail(ERD_TYPES.WATER_FILTER_LEAK_VALIDITY)
@@ -234,6 +238,9 @@ export class SmartHQWaterFilter extends deviceBase {
       return true
     }
     const alert = await this.readErdOrFail(ERD_TYPES.WATER_FILTER_FLOW_ALERT)
+    if (!leak && !alert) {
+      throw noResponse(this.hap)
+    }
     return !!alert && (Number.parseInt(alert, 16) & 0b111) !== 0
   }
 }

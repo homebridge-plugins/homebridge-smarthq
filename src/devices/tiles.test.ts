@@ -11,6 +11,7 @@ import { SmartHQBeverageCenter } from './beverageCenter.js'
 import { SmartHQDehumidifier } from './dehumidifier.js'
 import { SmartHQMicrowave } from './microwave.js'
 import { SmartHQOven } from './oven.js'
+import { SmartHQWaterFilter } from './waterFilter.js'
 import { SmartHQWaterSoftener } from './waterSoftener.js'
 
 vi.mock('../geApi.js', () => ({
@@ -303,6 +304,34 @@ describe('the tiles of an appliance after a restart', () => {
     ])
 
     expect(accessory.services.filter((service: any) => service.displayName === 'Cooktop')).toHaveLength(1)
+  })
+
+  /** The sensor said "no leak" for a filter that reports nothing about leaks. */
+  it.each([
+    ['No Response when it reports nothing about leaks', {}, undefined],
+    [
+      'no leak when it only reports no flow alert',
+      { [ERD_TYPES.WATER_FILTER_FLOW_ALERT]: '00' },
+      0,
+    ],
+    [
+      'no leak when it only reports no leak',
+      { [ERD_TYPES.WATER_FILTER_LEAK_VALIDITY]: '00' },
+      0,
+    ],
+    [
+      'a leak when it only reports a flow alert',
+      { [ERD_TYPES.WATER_FILTER_FLOW_ALERT]: '01' },
+      1,
+    ],
+  ])('say for the leak sensor of a water filter %s', async (_name, values, expected) => {
+    erds = values
+    await start(SmartHQWaterFilter)
+    const answer = accessory.getService('Water Leak').getCharacteristic(api.hap.Characteristic.LeakDetected).handleGetRequest()
+
+    await (expected === undefined
+      ? expect(answer).rejects.toBe(-70402)
+      : expect(answer).resolves.toBe(expected))
   })
 
   it('include Smart Dry on a dehumidifier when its read fails', async () => {
