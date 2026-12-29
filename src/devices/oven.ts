@@ -453,7 +453,7 @@ export class SmartHQOven extends deviceBase {
         // GE ovens take Fahrenheit targets in 5 degree steps
         const tempF = Math.round(cToF(value as number) / 5) * 5
         this.lastTargetTempF = tempF
-        const cookMode = await this.readCookMode()
+        const cookMode = await this.readCookModeForCommand()
         if (cookMode && cookMode.mode !== 0) {
           // Oven is already cooking - adjust the temperature within the
           // current mode
@@ -872,7 +872,7 @@ export class SmartHQOven extends deviceBase {
         .onSet(async (value: CharacteristicValue) => {
           const tempF = Math.round(cToF(value as number) / 5) * 5
           this.lastLowerTargetTempF = tempF
-          const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+          const current = await this.readCookModeForCommand(ERD_TYPES.LOWER_OVEN_COOK_MODE)
           if (current && current.mode !== 0) {
             await this.writeCookMode(current.mode, tempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
           }
@@ -1149,7 +1149,15 @@ export class SmartHQOven extends deviceBase {
    * read, so that an oven which is on never looks off.
    */
   private async readCookMode(erd: string = ERD_TYPES.UPPER_OVEN_COOK_MODE): Promise<{ mode: number, tempF: number } | undefined> {
-    const r = await this.readErdOrFail(erd)
+    return this.parseCookMode(await this.readErdOrFail(erd))
+  }
+
+  /** The same, to decide if a command has to be sent. */
+  private async readCookModeForCommand(erd: string = ERD_TYPES.UPPER_OVEN_COOK_MODE): Promise<{ mode: number, tempF: number } | undefined> {
+    return this.parseCookMode(await this.readErdForCommand(erd))
+  }
+
+  private parseCookMode(r: string | undefined): { mode: number, tempF: number } | undefined {
     if (!r || r.length < 6) {
       return undefined
     }
@@ -1287,7 +1295,7 @@ export class SmartHQOven extends deviceBase {
     // a switch reverting to off after another mode started would turn the
     // oven off underneath the user. An oven which does not say its mode is
     // turned off, as asked.
-    const current = await this.readCookMode(this.cookModeSwitchErd())
+    const current = await this.readCookModeForCommand(this.cookModeSwitchErd())
     if (!current || current.mode === cookMode.mode) {
       this.infoLog(`Turning the oven off from HomeKit (${cookMode.label})`)
       await this.writeCookMode(0, 0, this.cookModeSwitchErd())

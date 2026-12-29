@@ -231,6 +231,7 @@ describe('cook mode writes', () => {
     const oven = Object.create(SmartHQOven.prototype)
     oven.try_get_erd_value = async (erd: string) => values[erd]
     oven.readErdOrFail = oven.try_get_erd_value
+    oven.readErdForCommand = oven.try_get_erd_value
     oven.writeErd = async (erd: string, payload: string) => {
       writes.push({ erd, payload })
     }

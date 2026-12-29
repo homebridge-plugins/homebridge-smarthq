@@ -30,6 +30,9 @@ const TRANSIENT_NETWORK_CODES = new Set([
 const ERD_READ_ATTEMPTS = 3
 const ERD_RETRY_DELAY_MS = 500
 
+/** How long a sent command counts as the newest value while GE has not answered it */
+const SENT_ERD_HOLD_MS = 30_000
+
 /**
  * ⚠️ Node tries every address a host resolves to (happy eyeballs), so a single
  * failed connect arrives as an AggregateError whose own `code` is undefined and
@@ -137,6 +140,8 @@ export abstract class deviceBase {
 
   // ERD capability tracking - remember which ERDs are not supported
   private unsupportedErds: Set<string> = new Set()
+  /** What was last sent for each ERD, and the live value at that moment: see readErdForCommand() */
+  private sentErds: Map<string, { value: string, at: number, live: string | undefined }> = new Map()
 
   // ERDs that are optional on many appliance models — suppress 400 logs for these
   private optionalErds: Set<string> = new Set([
@@ -600,6 +605,52 @@ export abstract class deviceBase {
     return value
   }
 
+  /**
+   * Read an ERD to decide if a command has to be sent, such as an "off" which is
+   * only sent when the appliance is on.
+   *
+   * ⚠️ Never use the held value for that: it is the last one GE pushed. Just
+   * after a command, or when a push was missed, it can say "off" for an oven
+   * which is heating, and the "off" would then be skipped without a word.
+   */
+  protected async readErdForCommand(erd: string): Promise<string | undefined> {
+    const fresh = this.lastSentErd(erd) ?? await this.readErdFresh(erd) ?? await this.readErdOrFail(erd)
+    // Another command can have been sent while this one was waiting
+    return this.lastSentErd(erd) ?? fresh
+  }
+
+  /** What was just sent, until the appliance answers with a value of its own. */
+  private lastSentErd(erd: string): string | undefined {
+    const sent = this.sentErds.get(erd)
+    const isNewest = sent
+      && Date.now() - sent.at < SENT_ERD_HOLD_MS
+      && this.platform.getLiveErd(this.getApplianceId(), erd) === sent.live
+    return isNewest
+      ? sent.value
+      : undefined
+  }
+
+  /** Remember a command before it is sent. The answer takes it back when it failed. */
+  protected noteSentErd(erd: string, value: string): () => void {
+    const before = this.sentErds.get(erd)
+    const sent = {
+      value,
+      at: Date.now(),
+      live: this.platform.getLiveErd(this.getApplianceId(), erd),
+    }
+    this.sentErds.set(erd, sent)
+    return () => {
+      if (this.sentErds.get(erd) !== sent) {
+        return
+      }
+      if (before) {
+        this.sentErds.set(erd, before)
+      } else {
+        this.sentErds.delete(erd)
+      }
+    }
+  }
+
   private async readErdFromApi(erd: string): Promise<string | undefined> {
     try {
       await this.debugLog(`Reading ERD ${erd}`)
@@ -652,6 +703,10 @@ export abstract class deviceBase {
    * refuse to have a value read which they do push, so the appliance decides.
    */
   async writeErd(erd: string, value: string | boolean): Promise<void> {
+    const text = typeof value === 'boolean'
+      ? (value ? '01' : '00')
+      : value
+    const takeBack = this.noteSentErd(erd, text)
     try {
       await this.debugLog(`Writing ERD ${erd} with value: ${value}`)
       await geApi
@@ -660,12 +715,11 @@ export abstract class deviceBase {
           userId: this.getUserId(),
           applianceId: this.getApplianceId(),
           erd,
-          value: typeof value === 'boolean'
-            ? (value ? '01' : '00')
-            : value,
+          value: text,
         })
       await this.debugLog(`Successfully wrote ERD ${erd}`)
     } catch (error: any) {
+      takeBack()
       // 400 means ERD not supported or invalid value. The two look the same, so
       // do not remember it: one bad value would block every later write and read.
       if (error?.response?.status === 400) {

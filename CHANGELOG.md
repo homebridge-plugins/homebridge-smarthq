@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: keep the saved login for later when ge cannot be reached at the start
 - fix(deps): read the ge login pages with parse5, as cheerio brings known security problems along
 - fix: keep an appliance in homekit when an old config still asks for matter
+- fix: never skip an off for an oven or air conditioner because of an old value
 
 ## v0.11.2 (2026-12-28)
 

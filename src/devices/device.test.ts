@@ -39,6 +39,7 @@ function makeDevice() {
   const device = Object.create(deviceBase.prototype)
   device.unsupportedErds = new Set<string>()
   device.optionalErds = new Set<string>()
+  device.sentErds = new Map()
   device.platform = {
     getLiveErd: () => undefined,
     getLastErd: () => undefined,

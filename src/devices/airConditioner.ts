@@ -322,7 +322,16 @@ export class SmartHQAirConditioner extends deviceBase {
     return value
   }
 
+  private async getErdValueForCommand(erd: string): Promise<string> {
+    const value = await this.readErdForCommand(erd)
+    if (!value) {
+      throw new Error(`Failed to fetch ERD ${erd}: No value returned`)
+    }
+    return value
+  }
+
   private async setErdValue(erd: string, value: string): Promise<void> {
+    const takeBack = this.noteSentErd(erd, value)
     try {
       await geApi.post(`/appliance/${this.accessory.context.device.applianceId}/erd/${erd}`, {
         kind: 'appliance#erdListEntry',
@@ -334,6 +343,7 @@ export class SmartHQAirConditioner extends deviceBase {
 
       this.platform.log.debug(`[${this.accessory.displayName}] Set ERD ${erd}=${value}`)
     } catch (cause) {
+      takeBack()
       throw new Error(
         axios.isAxiosError(cause) && cause.response
           ? `Failed to set ERD ${erd}=${value}: ${cause.response.data.message}`
@@ -349,6 +359,15 @@ export class SmartHQAirConditioner extends deviceBase {
     const erdValue = await this.getErdValue(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS)
 
     return erdValue as PowerState
+  }
+
+  /** The next two decide if a command has to be sent, so they never use an old value. */
+  private async getPowerStateForCommand(): Promise<PowerState> {
+    return await this.getErdValueForCommand(ERD_TYPES.AIR_CONDITIONER_POWER_STATUS) as PowerState
+  }
+
+  private async getOperationModeForCommand(): Promise<OperationMode> {
+    return await this.getErdValueForCommand(ERD_TYPES.AIR_CONDITIONER_OPERATION_MODE) as OperationMode
   }
 
   private async setPowerState(value: PowerState): Promise<void> {
@@ -539,7 +558,7 @@ export class SmartHQAirConditioner extends deviceBase {
   public async handleSetActive(value: CharacteristicValue): Promise<void> {
     try {
       const [powerState, ambientTemperature, targetTemperature] = await Promise.all([
-        this.getPowerState(),
+        this.getPowerStateForCommand(),
         this.getAmbientTemperature(),
         this.getTemperature(),
       ])
@@ -681,7 +700,7 @@ export class SmartHQAirConditioner extends deviceBase {
 
   public async handleSetTargetHeaterCoolerState(value: CharacteristicValue): Promise<void> {
     try {
-      const powerState: PowerState = await this.getPowerState()
+      const powerState: PowerState = await this.getPowerStateForCommand()
 
       // Turn on the air conditioner if it's currently off
       if (powerState === PowerState.OFF) {
@@ -1093,8 +1112,8 @@ export class SmartHQAirConditioner extends deviceBase {
   public async handleSetOperationMode(mode: OperationMode, value: CharacteristicValue): Promise<void> {
     try {
       const [powerState, currentOperationMode] = await Promise.all([
-        this.getPowerState(),
-        this.getOperationMode(),
+        this.getPowerStateForCommand(),
+        this.getOperationModeForCommand(),
       ])
 
       // turn on the Air Conditioner if it's currently off
