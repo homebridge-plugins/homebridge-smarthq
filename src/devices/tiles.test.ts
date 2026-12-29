@@ -378,6 +378,54 @@ describe('the tiles of an appliance after a restart', () => {
     })
   })
 
+  /** Only its light, temperature sensor, probe and cook time followed the lower oven. */
+  describe('of the lower oven follow what is done at its panel', () => {
+    const off = {
+      ...doubleOven,
+      [ERD_TYPES.LOWER_OVEN_COOK_MODE]: '00000000000000000000000000',
+      [ERD_TYPES.LOWER_OVEN_CURRENT_STATE]: '00',
+    }
+    const push = async (erd: string, value: string) => {
+      erds[erd] = value
+      lastControl.onErdUpdate(erd)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+
+    it('with a thermostat', async () => {
+      erds = { ...off }
+      await start(SmartHQOven)
+      const { CurrentHeatingCoolingState, CurrentTemperature, TargetHeatingCoolingState, TargetTemperature } = api.hap.Characteristic
+      const value = (type: any) => accessory.getService('Lower Oven').getCharacteristic(type).value
+      expect(value(TargetHeatingCoolingState)).toBe(0)
+
+      await push(ERD_TYPES.LOWER_OVEN_COOK_MODE, '01017700000000000000000000') // 375F
+      expect(value(TargetHeatingCoolingState)).toBe(1)
+      expect(value(TargetTemperature)).toBeCloseTo(190.5, 0)
+      await push(ERD_TYPES.LOWER_OVEN_CURRENT_STATE, '01')
+      expect(value(CurrentHeatingCoolingState)).toBe(1)
+      await push(ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE, '00D4') // 212F
+      expect(value(CurrentTemperature)).toBe(100)
+
+      await push(ERD_TYPES.LOWER_OVEN_COOK_MODE, off[ERD_TYPES.LOWER_OVEN_COOK_MODE])
+      await push(ERD_TYPES.LOWER_OVEN_CURRENT_STATE, '00')
+      expect(value(TargetHeatingCoolingState)).toBe(0)
+      expect(value(CurrentHeatingCoolingState)).toBe(0)
+      // The next bake from HomeKit starts at the last temperature
+      expect(value(TargetTemperature)).toBeCloseTo(190.5, 0)
+    })
+
+    it('with a bake switch', async () => {
+      erds = Object.fromEntries(Object.entries(off).filter(([erd]) => erd !== ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE))
+      await start(SmartHQOven)
+      const bake = accessory.getService('Lower Oven Bake').getCharacteristic(api.hap.Characteristic.On)
+
+      await push(ERD_TYPES.LOWER_OVEN_COOK_MODE, '01015E00000000000000000000')
+      expect(bake.value).toBe(true)
+      await push(ERD_TYPES.LOWER_OVEN_COOK_MODE, off[ERD_TYPES.LOWER_OVEN_COOK_MODE])
+      expect(bake.value).toBe(false)
+    })
+  })
+
   /** The sensor said "no leak" for a filter that reports nothing about leaks. */
   it.each([
     ['No Response when it reports nothing about leaks', {}, undefined],

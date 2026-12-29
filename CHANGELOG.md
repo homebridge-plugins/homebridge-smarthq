@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: notice within two minutes when the live connection to ge stopped working
 - fix: show no response instead of no leak when a water filter reports nothing about leaks
 - fix: show no response instead of off when an oven does not give its state
+- fix: show at once in homekit when the lower oven is turned on or off at its panel
 
 ## v0.11.5 (2026-12-29)
 

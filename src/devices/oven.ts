@@ -1495,9 +1495,20 @@ export class SmartHQOven extends deviceBase {
           break
         }
         case ERD_TYPES.LOWER_OVEN_COOK_MODE: {
+          const cookMode = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+          if (cookMode.mode !== 0 && cookMode.tempF > 0) {
+            this.lastLowerTargetTempF = cookMode.tempF
+            this.lowerOvenThermostat?.updateCharacteristic(this.platform.Characteristic.TargetTemperature, fToC(cookMode.tempF))
+          }
+          this.lowerOvenThermostat?.updateCharacteristic(
+            this.platform.Characteristic.TargetHeatingCoolingState,
+            cookMode.mode !== 0
+              ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
+              : this.platform.Characteristic.TargetHeatingCoolingState.OFF,
+          )
+          this.lowerOvenBakeSwitch?.updateCharacteristic(this.platform.Characteristic.On, cookMode.mode !== 0)
           // The switches only follow the lower cavity when they drive it (#128)
           if (this.cookModeSwitchErd() === ERD_TYPES.LOWER_OVEN_COOK_MODE) {
-            const cookMode = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
             this.pushCookModeSwitchStates(cookMode.mode)
           }
           break
@@ -1539,6 +1550,8 @@ export class SmartHQOven extends deviceBase {
           {
             const lowerCelsius = await this.getLowerCavityTempC()
             if (lowerCelsius !== undefined) {
+              this.lastLowerCavityTempC = lowerCelsius
+              this.lowerOvenThermostat?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, lowerCelsius)
               this.lowerOvenTempSensor?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, lowerCelsius)
             }
           }
@@ -1546,6 +1559,12 @@ export class SmartHQOven extends deviceBase {
         }
         case ERD_TYPES.LOWER_OVEN_CURRENT_STATE: {
           const lowerRunning = await this.isLowerOvenRunning()
+          this.lowerOvenThermostat?.updateCharacteristic(
+            this.platform.Characteristic.CurrentHeatingCoolingState,
+            lowerRunning
+              ? this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
+              : this.platform.Characteristic.CurrentHeatingCoolingState.OFF,
+          )
           this.lowerCookTimeValve?.updateCharacteristic(
             this.platform.Characteristic.Active,
             lowerRunning ? this.platform.Characteristic.Active.ACTIVE : this.platform.Characteristic.Active.INACTIVE,
