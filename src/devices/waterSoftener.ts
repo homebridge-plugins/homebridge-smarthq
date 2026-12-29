@@ -72,5 +72,7 @@ export class SmartHQWaterSoftener extends deviceBase {
           return this.platform.Characteristic.InUse.NOT_IN_USE
         }
       })
+
+    this.showNotWorkingYet()
   }
 }

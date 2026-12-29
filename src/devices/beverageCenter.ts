@@ -129,5 +129,7 @@ export class SmartHQBeverageCenter extends deviceBase {
       .onSet(async (value) => {
         this.debugLog(`Beverage Center display units set to: ${value}`)
       })
+
+    this.showNotWorkingYet()
   }
 }

@@ -9,7 +9,7 @@ import type { devicesConfig, SmartHqContext, SmartHQPlatformConfig } from '../se
 import type { EnergyMonitor } from './energy/monitor.js'
 
 import { geApi } from '../geApi.js'
-import { noResponse } from '../no-response.js'
+import { noResponse, showNoResponse } from '../no-response.js'
 import { ERD_TYPES, MAX_TIMER_MS } from '../settings.js'
 
 /**
@@ -690,6 +690,16 @@ export abstract class deviceBase {
       await this.warnLog(`readErd ${erd} error${attempts}: ${error?.message ?? error}`)
       throw noResponse(this.hap)
     }
+  }
+
+  /**
+   * For an appliance type whose values and commands are not known yet. "Off" and
+   * a command that seems to work would be a lie: somebody could go by it and
+   * leave an oven on. Called last, as it replaces the handlers of every tile.
+   */
+  protected showNotWorkingYet(): void {
+    showNoResponse(this.hap, this.accessory!)
+    void this.warnLog('This type of appliance does not work yet, so its tiles say No Response. You can hide it in the plugin settings.')
   }
 
   /**

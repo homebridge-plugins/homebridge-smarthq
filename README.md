@@ -50,7 +50,7 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
 - Smokers
 - Induction cooktops
 
-These are recognised, but do not work yet. Tiles appear, but they show fixed values and do not control the appliance:
+These are recognised, but do not work yet. Their tiles say "No Response":
 
 - Advantium ovens
 - Beverage centers

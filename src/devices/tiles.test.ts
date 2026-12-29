@@ -6,8 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomebridgeAPI } from '../../node_modules/homebridge/dist/api.js'
 import { geApi } from '../geApi.js'
 import { ERD_TYPES } from '../settings.js'
+import { SmartHQAdvantium } from './advantium.js'
+import { SmartHQBeverageCenter } from './beverageCenter.js'
 import { SmartHQDehumidifier } from './dehumidifier.js'
+import { SmartHQMicrowave } from './microwave.js'
 import { SmartHQOven } from './oven.js'
+import { SmartHQWaterSoftener } from './waterSoftener.js'
 
 vi.mock('../geApi.js', () => ({
   geApi: {
@@ -169,6 +173,30 @@ describe('the tiles of an appliance after a restart', () => {
 
     failing = () => false
     await expect(light.handleGetRequest()).resolves.toBe(true)
+  })
+
+  it.each([
+    ['an Advantium oven', SmartHQAdvantium],
+    ['a beverage center', SmartHQBeverageCenter],
+    ['a microwave', SmartHQMicrowave],
+    ['a water softener', SmartHQWaterSoftener],
+  ])('say No Response for %s, as it does not work yet', async (_name, Device) => {
+    erds = {}
+    await start(Device)
+
+    const { AccessoryInformation } = api.hap.Service
+    const { ConfiguredName, Name } = api.hap.Characteristic
+    const tiles = accessory.services
+      .filter((service: any) => service.UUID !== AccessoryInformation.UUID)
+      .flatMap((service: any) => service.characteristics)
+      .filter((characteristic: any) => ![ConfiguredName.UUID, Name.UUID].includes(characteristic.UUID))
+    expect(tiles.length).toBeGreaterThan(0)
+    for (const tile of tiles) {
+      await expect(tile.handleGetRequest()).rejects.toBe(-70402)
+      if (tile.props.perms.includes('pw')) {
+        await expect(tile.handleSetRequest(tile.value)).rejects.toBe(-70402)
+      }
+    }
   })
 
   it('include Smart Dry on a dehumidifier when its read fails', async () => {

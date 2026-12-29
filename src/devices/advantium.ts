@@ -78,5 +78,7 @@ export class SmartHQAdvantium extends deviceBase {
           this.warnLog?.(`Advantium Running set error: ${error?.message ?? error}`)
         }
       })
+
+    this.showNotWorkingYet()
   }
 }

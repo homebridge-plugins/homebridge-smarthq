@@ -163,5 +163,7 @@ export class SmartHQMicrowave extends deviceBase {
           this.warnLog?.(`Microwave Fan set error: ${error?.message ?? error}`)
         }
       })
+
+    this.showNotWorkingYet()
   }
 }
