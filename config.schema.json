@@ -308,6 +308,12 @@
                 }
               ]
             },
+            "showProbeTemperature": {
+              "title": "Show Probe Temperature",
+              "type": "boolean",
+              "default": true,
+              "description": "Ovens only: show a temperature tile for the probe. It appears the first time that a probe is plugged in, and then stays, so that your automations keep working. Without a probe it says No Response. Turn this off to remove the tile."
+            },
             "cookModeCavity": {
               "title": "Mode Switches Control",
               "type": "string",
@@ -585,6 +591,7 @@
             "devices[].showSmartDrySwitch",
             "devices[].cookModeCavity",
             "devices[].ovenTemperatureSource",
+            "devices[].showProbeTemperature",
             "devices[].showRunningSwitch",
             "devices[].showEnergy",
             "devices[].energyProtocol",

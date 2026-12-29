@@ -273,6 +273,18 @@ describe('the tiles of an appliance after a restart', () => {
       expect(saved).toHaveBeenCalledWith([accessory])
     })
 
+    it('until the user turns it off in the settings', async () => {
+      await start(SmartHQOven)
+      expect(await start(SmartHQOven, { showProbeTemperature: true })).toContain(tile)
+
+      expect(await start(SmartHQOven, { showProbeTemperature: false })).not.toContain(tile)
+      await push(present, '01')
+      await push(temperature, '0095')
+      expect(accessory.getService(tile)).toBeUndefined()
+
+      expect(await start(SmartHQOven)).toContain(tile)
+    })
+
     it('without a made-up 0 when it cannot be read', async () => {
       await start(SmartHQOven)
       failing = erd => erd === temperature

@@ -1066,6 +1066,9 @@ export class SmartHQOven extends deviceBase {
   }
 
   private async syncLowerProbeSensor(): Promise<void> {
+    if (this.removeHiddenProbe('Lower Probe Temperature')) {
+      return
+    }
     // A tile that was shown before stays, see syncProbeSensor()
     if (!this.accessory!.getService('Lower Probe Temperature')) {
       const fitted = await this.isLowerProbeFitted()
@@ -1313,8 +1316,12 @@ export class SmartHQOven extends deviceBase {
    * ⚠️ Never remove it because the probe is unplugged, also not at a start: the
    * tile would get a new id when the probe is back, and HomeKit drops it from its
    * room, scenes and automations. It says No Response while there is no probe.
+   * Only the user can take it away, with `showProbeTemperature: false`.
    */
   private async syncProbeSensor(): Promise<void> {
+    if (this.removeHiddenProbe('Probe Temperature')) {
+      return
+    }
     if (!this.accessory!.getService('Probe Temperature')) {
       const fitted = await this.isProbeFitted()
       if (!fitted) {
@@ -1326,6 +1333,18 @@ export class SmartHQOven extends deviceBase {
       }
     }
     this.probeTempSensor = this.setUpProbeSensor('Probe Temperature', 'ProbeTemp', () => this.readUpperProbeTempC())
+  }
+
+  /** Gives whether the user turned the probe tiles off, and then removes this one. */
+  private removeHiddenProbe(name: string): boolean {
+    if (this.device.showProbeTemperature !== false) {
+      return false
+    }
+    const hidden = this.accessory!.getService(name)
+    if (hidden) {
+      this.accessory!.removeService(hidden)
+    }
+    return true
   }
 
   private setUpProbeSensor(name: string, subtype: string, readCelsius: () => Promise<number>): Service {
