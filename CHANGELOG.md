@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show no response for a smoker without a live connection, and read it again afterwards
 - fix: do not show an old value as the current one after the live connection to ge was lost
 - fix: keep renewing the vacation of a water heater that is off after a restart
+- docs: correct the matter notes, as only the energy tile uses matter
 
 ## v0.11.3 (2026-12-29)
 

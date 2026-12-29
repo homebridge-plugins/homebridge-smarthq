@@ -1,107 +1,29 @@
-# Matter Support for homebridge-smarthq
+# Matter in homebridge-smarthq
 
-This document describes the Matter implementation for the homebridge-smarthq plugin.
+What this plugin does with Matter today, and what to know before changing it.
 
-## Architecture Overview
+## What works
 
-The plugin now supports **both HAP (HomeKit Accessory Protocol) and Matter** protocols. Each device intelligently chooses which protocol to use based on:
+| | HomeKit (HAP) | Matter |
+| --- | --- | --- |
+| The appliances and their controls | Yes | No |
+| The estimated energy tile | Yes (default) | Yes, when `energyProtocol` is `matter` |
 
-1. Homebridge Matter availability (requires Homebridge 2.0.0-beta.63+)
-2. Matter enabled status in Homebridge settings
-3. Per-device configuration (`useMatter` option)
+- The appliances themselves are always published over HAP.
+- The only thing that this plugin publishes over Matter is the estimated energy tile.
 
-## Key Components
+## The energy tile
 
-### 1. Platform Changes ([src/platform.ts](src/platform.ts))
+The code is in [src/devices/energy/monitor.ts](src/devices/energy/monitor.ts).
 
-**New Properties:**
+It needs:
 
-- `matterEnabled`: Tracks if Matter is enabled in Homebridge settings
-- `matterAvailable`: Tracks if Homebridge supports Matter API
+- Homebridge 2.2.1 or later
+- Matter enabled for the bridge that the plugin runs on (the main bridge, or its child bridge)
+- the Matter code of that bridge added to Apple Home, as well as the HomeKit code
+- iOS or iPadOS 27 or later, for Apple Home to show the watts
 
-**New Methods:**
-
-- `checkMatterSupport()`: Detects Matter availability and enabled status at startup
-- `shouldUseMatter(device)`: Determines if a device should use Matter or HAP
-- `createSmartHQRefrigeratorMatter()`: Creates Matter version of refrigerator accessory
-- `createSmartHQRefrigeratorHAP()`: Creates HAP version of refrigerator accessory (existing behavior)
-
-**Startup Flow:**
-
-```
-Constructor
-├─ checkMatterSupport() // Check Matter availability
-├─ discoverDevices()
-└─ For each device:
-    ├─ shouldUseMatter(device) // Decide protocol
-    ├─ Create Matter accessory OR
-    └─ Create HAP accessory
-```
-
-### 2. Matter Base Class ([src/devices/deviceMatter.ts](src/devices/deviceMatter.ts))
-
-Base class for all Matter-enabled devices providing:
-
-**Core Features:**
-
-- ERD (Electronic Refrigerator Descriptor) reading/writing
-- Matter cluster state updates
-- Device logging and configuration
-- Firmware version management
-- Unsupported ERD caching (prevents API spam)
-
-**Abstract Methods:**
-
-- `createMatterAccessory()`: Must be implemented by each device type
-
-**Helper Methods:**
-
-- `createBaseMatterConfig()`: Generates common Matter accessory info
-- `updateMatterState()`: Updates Matter cluster attributes
-- `readErd()` / `writeErd()`: SmartHQ API communication
-
-### 3. Matter Refrigerator Implementation ([src/devices/refrigeratorMatter.ts](src/devices/refrigeratorMatter.ts))
-
-**Example implementation showing:**
-
-- Matter Thermostat device type for temperature control
-- Setpoint raise/lower handler
-- Periodic ERD refresh
-- Temperature/setpoint updates via Matter clusters
-- Door status and ice bucket status parsing (ready for multi-endpoint support)
-
-**Matter Device Type:** `Thermostat`
-
-- `localTemperature`: Current fridge temperature (0.01°C units)
-- `occupiedCoolingSetpoint`: Target temperature (0.01°C units)
-- `systemMode`: Always 3 (COOL)
-- `thermostatRunningMode`: 3 (cooling)
-
-**Clusters Used:**
-
-- `Thermostat`: Temperature control
-- `TemperatureMeasurement`: Current temperature reading
-
-### 4. Device Configuration ([src/settings.ts](src/settings.ts))
-
-**New Config Option:**
-
-```typescript
-/**
- * Device-level Matter override.
- * If set, this device will use Matter (true) or HAP (false) regardless of global setting.
- */
-export interface SmartHQDeviceConfig {
-  // ...other options...
-  useMatter?: boolean
-}
-```
-
-## Usage
-
-### Configuration
-
-**Enable Matter globally (all devices use Matter when available):**
+Turn it on for an appliance, in the plugin settings or in the config:
 
 ```json
 {
@@ -110,195 +32,71 @@ export interface SmartHQDeviceConfig {
   "credentials": {
     "username": "your-email@example.com",
     "password": "your-password"
-  }
-}
-```
-
-**Disable Matter for specific device:**
-
-```json
-{
-  "platform": "SmartHQ",
-  "name": "SmartHQ",
+  },
   "devices": [
     {
-      "useMatter": false // This device will use HAP instead
+      "applianceId": "ABC123",
+      "showEnergy": true,
+      "energyProtocol": "matter"
     }
   ]
 }
 ```
 
-### Requirements
+How it is built:
 
-- Homebridge 2.0.0-beta.63 or later
-- Matter enabled in Homebridge settings:
-  - Main bridge: Enable Matter in Homebridge UI settings
-  - Child bridge: Enable Matter in plugin bridge settings
+- It is an `OnOffOutlet` which declares `electricalPowerMeasurement` and `electricalEnergyMeasurement` state. Homebridge adds the clusters for these.
+- Power is in milliwatts and energy in milliwatt-hours.
+- It has a UUID of its own, so it does not collide with the HAP accessory of the appliance. Never change how that UUID is made: people would lose the room and automations of the tile.
+- It is read-only. Turning it on or off goes back after a second.
+- It is registered on every start. While the Matter server is still starting this is tried again, up to six times.
+- When Matter cannot be used, the plugin logs a warning with the reason and publishes the tile over HAP.
 
-## Device Support Matrix
+## The `useMatter` and `matterOnly` settings
 
-| Device Type     | HAP Support | Matter Support | Matter Device Type | Notes                                                             |
-| --------------- | ----------- | -------------- | ------------------ | ----------------------------------------------------------------- |
-| Refrigerator    | ✅ Full     | ✅ Partial     | Thermostat         | Temperature control implemented, doors/ice pending multi-endpoint |
-| Clothes Washer  | ✅ Full     | ⏳ Planned     | Custom/Outlet      | Needs implementation                                              |
-| Clothes Dryer   | ✅ Full     | ⏳ Planned     | Custom/Outlet      | Needs implementation                                              |
-| Dishwasher      | ✅ Full     | ⏳ Planned     | Custom/Outlet      | Needs implementation                                              |
-| Oven            | ✅ Full     | ⏳ Planned     | Thermostat         | Needs implementation                                              |
-| Ice Maker       | ✅ Full     | ⏳ Planned     | Custom             | Needs implementation                                              |
-| Air Conditioner | ✅ Full     | ⏳ Planned     | Thermostat/Fan     | Needs implementation                                              |
-| Hood            | ✅ Full     | ⏳ Planned     | Fan                | Needs implementation                                              |
-| Water Filter    | ✅ Full     | ⏳ Planned     | FilterMaintenance  | Needs implementation                                              |
-| Water Softener  | ✅ Full     | ⏳ Planned     | FilterMaintenance  | Needs implementation                                              |
-| Water Heater    | ✅ Full     | ⏳ Planned     | Thermostat         | Needs implementation                                              |
+They do nothing, and are not shown in the plugin settings. They are still accepted, so that old config files stay valid.
 
-## Implementation Status
+- `shouldUseMatter()` in [src/platform.ts](src/platform.ts) always gives `false`. For an appliance with `useMatter` it logs that the setting is not used.
+- Before, `useMatter` removed the appliance from HomeKit, with its room and automations, and put nothing that works in its place.
 
-### ✅ Completed
+## Why the appliances are not on Matter
 
-1. Matter availability detection
-2. HAP/Matter decision logic
-3. Matter base class with ERD support
-4. Refrigerator Matter implementation (temperature control)
-5. Type declarations for Matter API
+Homebridge has no Matter device type of their own for most of them. The names below are those in `api.matter.deviceTypes` of Homebridge 2.6.0.
 
-### ⏳ In Progress
+| Appliance | Device type in Homebridge |
+| --- | --- |
+| Oven, cooktop, microwave, hood | None |
+| Dishwasher, washer, dryer | None |
+| Refrigerator, ice maker | None |
+| Coffee maker, smoker | None |
+| Water filter, water softener | None |
+| Dehumidifier | None |
+| Water heater | `WaterHeater` |
+| Air conditioner | `RoomAirConditioner` |
 
-- Multi-endpoint support for refrigerator doors and ice buckets
-- Matter implementations for remaining device types
+- For a water heater and an air conditioner a Matter version is possible, but this plugin has none that works. Homebridge notes that it is not known yet how Apple Home shows a `WaterHeater`.
+- Some files in `src/devices/` still have an `initializeMatter()` from the first try. It is never reached. Do not copy it: most of it asks for device types that Homebridge does not have, such as `OvenDevice`.
 
-### 📋 To Do
+## Adding a Matter version of an appliance
 
-1. Complete refrigerator multi-endpoint support
-2. Implement Matter versions of:
-   - Clothes Washer
-   - Clothes Dryer
-   - Dishwasher
-   - Oven
-   - Ice Maker
-   - Air Conditioner
-   - Hood
-   - Water Filter/Softener/Heater
-3. Add Matter accessory caching and restoration
-4. Add comprehensive error handling
-5. Testing across Matter controllers (Apple Home, Google Home, Amazon Alexa)
+1. Check that `api.matter.deviceTypes` has a type for it, and that Apple Home shows that type.
+2. Test `api.matter`, or `api.isMatterEnabled()`. Do not use `api.isMatterAvailable()` for this: it only compares the version of Homebridge, and is also true when Matter is off.
+3. Register it with `api.matter.registerPlatformAccessories()` after `didFinishLaunching`, on every start. Homebridge caches the state, but not the handlers: a restored accessory refuses every command until it is registered again.
+4. Always catch the errors of the Matter methods. They return promises, and a rejection that nobody handles stops Homebridge.
+5. After registering, send the current state with `updateAccessoryState()`. Homebridge keeps its own copy of the accessory, so changing your object does nothing. For a restored accessory the cached state is kept, and not the one in `clusters`.
+6. Throw in a handler when the command did not reach the appliance (`writeErd` does that), so that the controller shows it as failed.
+7. Keep the HAP accessory until the Matter one is registered. Removing it loses its room and automations.
+8. Do not add `@matter/*` packages. Use what `api.matter` has.
 
-## Implementation Notes
-
-### Type Errors
-
-The current implementation has TypeScript errors because the Matter API types are not yet available in the `homebridge` package types. A type declaration file (`matter.d.ts`) has been created to provide these types, but TypeScript module augmentation requires additional configuration.
-
-**Resolution Options:**
-
-1. Wait for official Homebridge 2.0 types with Matter support
-2. Install `@types/homebridge` beta version when available
-3. Add custom type declarations to `tsconfig.json` paths
-
-### ERD Caching
-
-Both HAP and Matter implementations share the ERD caching system that remembers unsupported ERDs to prevent API spam (400 errors).
-
-### Fallback Behavior
-
-If Matter registration fails, the plugin automatically falls back to HAP:
-
-```typescript
-try {
-  await this.createMatterAccessory()
-} catch (error) {
-  this.log.warn('Matter failed, falling back to HAP')
-  await this.createHAPAccessory()
-}
-```
-
-## Development Guidelines
-
-### Adding Matter Support to New Device
-
-1. Create `deviceNameMatter.ts` extending `deviceBaseMatter`
-2. Implement `createMatterAccessory()` method
-3. Choose appropriate Matter device type
-4. Map ERDs to Matter clusters
-5. Implement cluster handlers
-6. Add periodic refresh logic
-7. Update platform.ts with device creation methods:
-   - `createSmartHQDeviceName()`
-   - `createSmartHQDeviceNameHAP()`
-   - `createSmartHQDeviceNameMatter()`
-
-### Matter Device Type Selection
-
-| SmartHQ Device  | Recommended Matter Type | Clusters                           |
-| --------------- | ----------------------- | ---------------------------------- |
-| Refrigerator    | Thermostat              | Thermostat, TemperatureMeasurement |
-| Oven            | Thermostat              | Thermostat, TemperatureMeasurement |
-| Washer/Dryer    | OnOffOutlet + Custom    | OnOff, OperationalState            |
-| Dishwasher      | OnOffOutlet + Custom    | OnOff, OperationalState            |
-| Air Conditioner | Thermostat + Fan        | Thermostat, FanControl             |
-| Hood            | Fan                     | FanControl, OnOff                  |
-| Water Heater    | Thermostat              | Thermostat                         |
-
-## Testing
-
-### Verify Matter Support
-
-Check Homebridge logs for:
-
-```
-[SmartHQ] Matter support: ENABLED - Devices will register as Matter accessories
-[SmartHQ] [Matter] Creating refrigerator: My Fridge
-[SmartHQ] [Matter] ✓ Registered refrigerator: My Fridge
-```
-
-### Test Temperature Control
-
-1. Open Matter-compatible app (Apple Home, Google Home, etc.)
-2. Find refrigerator accessory
-3. Adjust target temperature
-4. Verify ERD write in Homebridge logs
-5. Verify temperature updates reflect in app
+The types come with the `homebridge` package, so no type declarations of our own are needed.
 
 ## Troubleshooting
 
-### "Matter is not available"
+- **The energy tile is not on Matter.** Look in the log for `Matter energy tile unavailable`. The reason is in that line, and in the Diagnostics part of the Energy tab in the plugin settings.
+- **`Matter is available but not enabled`.** Matter is off for this bridge. That is only a problem if you want the energy tile on Matter.
+- **`Matter support: ENABLED`.** This only says that the bridge can use Matter. The appliances still use HAP.
 
-- Upgrade to Homebridge 2.0.0-beta.63 or later
-- Check Homebridge UI for Matter settings
+## More
 
-### "Matter is available but not enabled"
-
-- Enable Matter in Homebridge settings page
-- For child bridges, enable in plugin bridge settings
-
-### Device registers as HAP instead of Matter
-
-- Check `useMatter` device config (if specified)
-- Verify Matter is enabled in Homebridge
-- Check logs for fallback messages
-
-### TypeScript compilation errors
-
-- Current implementation has type errors due to missing Matter types
-- Plugin will work at runtime when Homebridge 2.0 is installed
-- Types will be resolved when official Homebridge 2.0 types are released
-
-## References
-
-- [Homebridge Matter Plugin Example](https://github.com/homebridge-plugins/homebridge-matter)
-- [homebridge-switchbot beta-5.0.0 Matter Implementation](https://github.com/OpenWonderLabs/homebridge-switchbot/blob/beta-5.0.0/src/platform-matter.ts)
-- [Matter Specification](https://csa-iot.org/all-solutions/matter/)
-- [Homebridge API Documentation](https://developers.homebridge.io/)
-
-## Contributing
-
-Contributions are welcome! To add Matter support for a new device:
-
-1. Create feature branch from `beta-0.5.0`
-2. Implement Matter device class
-3. Add device creation methods to platform
-4. Test with real hardware if possible
-5. Submit PR to `beta-0.5.0` branch
-
-## License
-
-ISC License - Copyright (C) 2021-2024, donavanbecker
+- [Matter in the Homebridge developer documentation](https://developers.homebridge.io/)
+- [homebridge-matter](https://github.com/homebridge-plugins/homebridge-matter), a plugin with an example of each device type
