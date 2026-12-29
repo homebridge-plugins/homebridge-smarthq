@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Changed
 
 - chore(deps): update the antfu eslint config to v11
+- fix: keep the probe tile of an oven, and its automations, when the probe is unplugged
 
 ## v0.11.5 (2026-12-29)
 

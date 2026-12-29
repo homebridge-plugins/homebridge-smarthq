@@ -200,7 +200,7 @@ export class SmartHQOven extends deviceBase {
   private probeTempSensor?: Service
   private cookTimeValve?: Service
   private cooktopSensor?: Service
-  private probeRemovalLogged: boolean = false
+  private probeMissingLogged: boolean = false
   /** Last known bake target in Fahrenheit, used when starting a bake from HomeKit */
   private lastTargetTempF = 350
 
@@ -224,7 +224,7 @@ export class SmartHQOven extends deviceBase {
   private lastLowerCavityTempC?: number
   private lowerProbeTempSensor?: Service
   private lowerCookTimeValve?: Service
-  private lowerProbeRemovalLogged: boolean = false
+  private lowerProbeMissingLogged: boolean = false
 
   constructor(
     readonly platform: SmartHQPlatform,
@@ -496,7 +496,7 @@ export class SmartHQOven extends deviceBase {
     // nothing until the user asks for it.
     this.syncCookModeSwitches()
 
-    // Probe Temperature Sensor: only when a probe is actually plugged in —
+    // Probe Temperature Sensor: only once a probe was actually plugged in —
     // checking mere ERD support left a permanent 0° sensor on probe-capable
     // ovens with no probe fitted (#8)
     ;(async () => {
@@ -736,7 +736,7 @@ export class SmartHQOven extends deviceBase {
     // Lower Oven cook control — only when the cavity answers for its cook mode
     await this.syncLowerCookControl(reportsTemperature)
 
-    // Lower Probe Temperature — only while a probe is actually fitted
+    // Lower Probe Temperature — only once a probe was actually fitted
     await this.syncLowerProbeSensor()
 
     // Lower Cook Time — read-only, mirroring the upper cavity's valve
@@ -1010,11 +1010,6 @@ export class SmartHQOven extends deviceBase {
   }
 
   /**
-   * Add the lower cavity's probe sensor while a probe is fitted, remove it
-   * when not. Safe to call repeatedly, so plugging a probe in shows the tile
-   * without a restart.
-   */
-  /**
    * Show the lower cavity's temperature only when it reports a real one.
    *
    * The #116 appliance answers 400 for LOWER_OVEN_RAW_TEMPERATURE, and its
@@ -1071,37 +1066,23 @@ export class SmartHQOven extends deviceBase {
   }
 
   private async syncLowerProbeSensor(): Promise<void> {
-    const staleProbe = this.accessory!.getService('Lower Probe Temperature')
-    const fitted = await this.isLowerProbeFitted()
-    if (fitted ?? staleProbe) {
-      const lowerProbeTempSensor = this.accessory!.getService('Lower Probe Temperature')
-        ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, 'Lower Probe Temperature', 'LowerProbeTemp')
-      this.lowerProbeTempSensor = lowerProbeTempSensor
-      this.lowerProbeRemovalLogged = false
-      this.setServiceName(lowerProbeTempSensor, 'Lower Probe Temperature')
-      lowerProbeTempSensor
-        .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
-        .setProps({ minValue: -20, maxValue: 500, minStep: 0.1 })
-        .onGet(async () => {
-          const r = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP)
-          if (!r) {
-            return 0
-          }
-          return fToC(Number.parseInt(r, 16))
-        })
-      return
+    // A tile that was shown before stays, see syncProbeSensor()
+    if (!this.accessory!.getService('Lower Probe Temperature')) {
+      const fitted = await this.isLowerProbeFitted()
+      if (!fitted) {
+        if (fitted === false && !this.lowerProbeMissingLogged) {
+          this.lowerProbeMissingLogged = true
+          this.infoLog('No temperature probe is plugged into the lower oven, so the Lower Probe Temperature tile is not shown (it appears when a probe is fitted, and stays from then on)')
+        }
+        return
+      }
     }
-    if (fitted === undefined) {
-      return
-    }
-    if (staleProbe) {
-      this.accessory!.removeService(staleProbe)
-    }
-    this.lowerProbeTempSensor = undefined
-    if (!this.lowerProbeRemovalLogged) {
-      this.lowerProbeRemovalLogged = true
-      this.infoLog('No temperature probe is plugged into the lower oven, so the Lower Probe Temperature tile is not shown (it appears when a probe is fitted)')
-    }
+    this.lowerProbeTempSensor = this.setUpProbeSensor('Lower Probe Temperature', 'LowerProbeTemp', () => this.readLowerProbeTempC())
+  }
+
+  /** The lower cavity's probe temperature in °C. Throws when there is none to show. */
+  private async readLowerProbeTempC(): Promise<number> {
+    return this.readProbeTempC(await this.isLowerProbeFitted(), ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP)
   }
 
   /**
@@ -1325,40 +1306,65 @@ export class SmartHQOven extends deviceBase {
   }
 
   /**
-   * Add the probe sensor when a probe is fitted, remove it when not. Safe to
-   * call repeatedly — it also runs when the oven pushes a probe-present
-   * change, so plugging the probe in shows the sensor without a restart.
+   * Add the probe sensor once a probe is fitted. Safe to call repeatedly — it
+   * also runs when the oven pushes a probe-present change, so plugging the probe
+   * in shows the sensor without a restart.
+   *
+   * ⚠️ Never remove it because the probe is unplugged, also not at a start: the
+   * tile would get a new id when the probe is back, and HomeKit drops it from its
+   * room, scenes and automations. It says No Response while there is no probe.
    */
   private async syncProbeSensor(): Promise<void> {
-    const staleProbe = this.accessory!.getService('Probe Temperature')
-    const fitted = await this.isProbeFitted()
-    if (fitted ?? staleProbe) {
-      const probeTempSensor = this.accessory!.getService('Probe Temperature') ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, 'Probe Temperature', 'ProbeTemp')
-      this.probeTempSensor = probeTempSensor
-      this.probeRemovalLogged = false
-      this.setServiceName(probeTempSensor, 'Probe Temperature')
-      probeTempSensor
-        .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
-        .setProps({ minValue: -20, maxValue: 500, minStep: 0.1 })
-        .onGet(async () => {
-          const r = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_PROBE_DISPLAY_TEMP)
-          if (!r) {
-            return 0
-          }
-          return fToC(Number.parseInt(r, 16))
-        })
-      return
+    if (!this.accessory!.getService('Probe Temperature')) {
+      const fitted = await this.isProbeFitted()
+      if (!fitted) {
+        if (fitted === false && !this.probeMissingLogged) {
+          this.probeMissingLogged = true
+          this.infoLog('No temperature probe is plugged into the oven, so the Probe Temperature tile is not shown (it appears when a probe is fitted, and stays from then on)')
+        }
+        return
+      }
     }
-    if (fitted === undefined) {
-      return
+    this.probeTempSensor = this.setUpProbeSensor('Probe Temperature', 'ProbeTemp', () => this.readUpperProbeTempC())
+  }
+
+  private setUpProbeSensor(name: string, subtype: string, readCelsius: () => Promise<number>): Service {
+    const existing = this.accessory!.getService(name)
+    const sensor = existing ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, name, subtype)
+    this.setServiceName(sensor, name)
+    sensor
+      .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
+      .setProps({ minValue: -20, maxValue: 500, minStep: 0.1 })
+      .onGet(readCelsius)
+    if (!existing) {
+      // Written to disk at once, so that the tile also survives a power cut
+      this.api.updatePlatformAccessories([this.accessory!])
     }
-    if (staleProbe) {
-      this.accessory!.removeService(staleProbe)
+    return sensor
+  }
+
+  /** The upper cavity's probe temperature in °C. Throws when there is none to show. */
+  private async readUpperProbeTempC(): Promise<number> {
+    return this.readProbeTempC(await this.isProbeFitted(), ERD_TYPES.UPPER_OVEN_PROBE_DISPLAY_TEMP)
+  }
+
+  private async readProbeTempC(fitted: boolean | undefined, erd: string): Promise<number> {
+    const r = fitted
+      ? await this.readErdOrFail(erd)
+      : undefined
+    if (!r) {
+      throw noResponse(this.hap)
     }
-    this.probeTempSensor = undefined
-    if (!this.probeRemovalLogged) {
-      this.probeRemovalLogged = true
-      this.infoLog('No temperature probe is plugged into the oven, so the Probe Temperature tile is not shown (it appears when a probe is fitted)')
+    return fToC(Number.parseInt(r, 16))
+  }
+
+  /** Show what the probe says now, which is No Response when it was unplugged. */
+  private async showProbeTemperature(sensor: Service | undefined, readCelsius: () => Promise<number>): Promise<void> {
+    const { CurrentTemperature } = this.platform.Characteristic
+    try {
+      sensor?.updateCharacteristic(CurrentTemperature, await readCelsius())
+    } catch {
+      sensor?.updateCharacteristic(CurrentTemperature, noResponse(this.hap))
     }
   }
 
@@ -1519,24 +1525,22 @@ export class SmartHQOven extends deviceBase {
           this.lowerCookTimeValve?.updateCharacteristic(this.platform.Characteristic.RemainingDuration, minutes * 60)
           break
         }
-        case ERD_TYPES.LOWER_OVEN_PROBE_PRESENT: {
-          await this.syncLowerProbeSensor()
-          break
-        }
+        // The oven can report no probe-present flag, and then only the temperature
+        // says that a probe is there (#46)
+        case ERD_TYPES.LOWER_OVEN_PROBE_PRESENT:
         case ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP: {
-          // The tile can be absent when the oven reports no probe-present flag
-          // and the probe read cold at startup, so make sure it exists (#46)
           if (!this.lowerProbeTempSensor) {
             await this.syncLowerProbeSensor()
           }
-          const r = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP)
-          this.lowerProbeTempSensor?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, r
-            ? fToC(Number.parseInt(r, 16))
-            : 0)
+          await this.showProbeTemperature(this.lowerProbeTempSensor, () => this.readLowerProbeTempC())
           break
         }
-        case ERD_TYPES.UPPER_OVEN_PROBE_PRESENT: {
-          await this.syncProbeSensor()
+        case ERD_TYPES.UPPER_OVEN_PROBE_PRESENT:
+        case ERD_TYPES.UPPER_OVEN_PROBE_DISPLAY_TEMP: {
+          if (!this.probeTempSensor) {
+            await this.syncProbeSensor()
+          }
+          await this.showProbeTemperature(this.probeTempSensor, () => this.readUpperProbeTempC())
           break
         }
         case ERD_TYPES.COOKTOP_STATUS: {
@@ -1547,13 +1551,6 @@ export class SmartHQOven extends deviceBase {
               ? this.platform.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED
               : this.platform.Characteristic.ContactSensorState.CONTACT_DETECTED,
           )
-          break
-        }
-        case ERD_TYPES.UPPER_OVEN_PROBE_DISPLAY_TEMP: {
-          const r = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_PROBE_DISPLAY_TEMP)
-          this.probeTempSensor?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, r
-            ? fToC(Number.parseInt(r, 16))
-            : 0)
           break
         }
       }

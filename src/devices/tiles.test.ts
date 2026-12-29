@@ -201,6 +201,85 @@ describe('the tiles of an appliance after a restart', () => {
     }
   })
 
+  /**
+   * The tile was removed when the probe was unplugged, and got a new id when it was
+   * back. HomeKit had then dropped it from its room, scenes and automations.
+   */
+  describe.each([
+    [
+      'the probe',
+      'Probe Temperature',
+      ERD_TYPES.UPPER_OVEN_PROBE_PRESENT,
+      ERD_TYPES.UPPER_OVEN_PROBE_DISPLAY_TEMP,
+    ],
+    [
+      'the probe of the lower oven',
+      'Lower Probe Temperature',
+      ERD_TYPES.LOWER_OVEN_PROBE_PRESENT,
+      ERD_TYPES.LOWER_OVEN_PROBE_DISPLAY_TEMP,
+    ],
+  ])('include the one of %s', (_name, tile, present, temperature) => {
+    const temperatureOf = (service: any) => service.getCharacteristic(api.hap.Characteristic.CurrentTemperature)
+    const push = async (erd: string, value: string) => {
+      erds[erd] = value
+      lastControl.onErdUpdate(erd)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+
+    beforeEach(() => {
+      erds = { ...doubleOven, [present]: '01', [temperature]: '008C' } // 140F
+    })
+
+    it('while it is unplugged, and then say No Response', async () => {
+      await start(SmartHQOven)
+      const service = accessory.getService(tile)
+      await expect(temperatureOf(service).handleGetRequest()).resolves.toBe(60)
+
+      await push(present, '00')
+      expect(accessory.getService(tile)).toBe(service)
+      expect(temperatureOf(service).statusCode).toBe(-70402)
+      await expect(temperatureOf(service).handleGetRequest()).rejects.toBe(-70402)
+
+      // The oven says 0 without a probe, which is no temperature
+      await push(temperature, '0000')
+      expect(temperatureOf(service).statusCode).toBe(-70402)
+
+      await push(temperature, '0095')
+      await push(present, '01')
+      expect(accessory.getService(tile)).toBe(service)
+      expect(temperatureOf(service).statusCode).toBe(0)
+      expect(temperatureOf(service).value).toBe(65)
+    })
+
+    it('after a restart without a probe, and follow it again later', async () => {
+      await start(SmartHQOven)
+      const service = accessory.getService(tile)
+      erds[present] = '00'
+      await start(SmartHQOven)
+      expect(accessory.getService(tile)).toBe(service)
+      await expect(temperatureOf(service).handleGetRequest()).rejects.toBe(-70402)
+
+      await push(present, '01')
+      expect(temperatureOf(service).value).toBe(60)
+    })
+
+    it('only from the first time that a probe is plugged in, and saved at once', async () => {
+      erds[present] = '00'
+      expect(await start(SmartHQOven)).not.toContain(tile)
+      const saved = vi.spyOn(api, 'updatePlatformAccessories')
+
+      await push(present, '01')
+      expect(accessory.getService(tile)).toBeDefined()
+      expect(saved).toHaveBeenCalledWith([accessory])
+    })
+
+    it('without a made-up 0 when it cannot be read', async () => {
+      await start(SmartHQOven)
+      failing = erd => erd === temperature
+      await expect(temperatureOf(accessory.getService(tile)).handleGetRequest()).rejects.toBe(-70402)
+    })
+  })
+
   it('add the Cooktop tile once when a live update comes during the check', async () => {
     erds = doubleOven
     failing = erd => erd === ERD_TYPES.COOKTOP_STATUS
