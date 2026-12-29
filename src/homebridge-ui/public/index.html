@@ -267,6 +267,24 @@
         return blocks;
       };
 
+      // Always into the current settings: a copy from when the page opened would
+      // undo what was changed since, such as a device that was just hidden
+      const saveDeviceOption = async ({ device, indicator }, value) => {
+        const blocks = await getConfigBlocks();
+        blocks[0] = {
+          ...blocks[0],
+          deviceOptions: {
+            ...blocks[0].deviceOptions,
+            [device]: {
+              ...blocks[0].deviceOptions?.[device],
+              [indicator]: value
+            }
+          }
+        };
+        await homebridge.updatePluginConfig(blocks);
+        await homebridge.savePluginConfig();
+      };
+
       const findInConfig = (config, applianceId) => {
         const target = looseId(applianceId);
         if (!Array.isArray(config.devices)) {
@@ -537,6 +555,7 @@
         });
         showDeviceInfo = async (UUID) => {
           homebridge.showSpinner();
+          const { deviceOptions } = (await getConfigBlocks())[0];
           const thisAcc = cachedAccessories.find((x) => x.UUID === UUID);
           const context = thisAcc.context;
           // textContent, not innerHTML: names come from the SmartHQ account
@@ -594,8 +613,8 @@
                 // Parse existing value if available
                 let scheduleData = defaultSchedule;
                 try {
-                  if (currentConfig[0].deviceOptions?.[metadata.device]?.[metadata.indicator]) {
-                    scheduleData = currentConfig[0].deviceOptions[metadata.device][metadata.indicator]
+                  if (deviceOptions?.[metadata.device]?.[metadata.indicator]) {
+                    scheduleData = deviceOptions[metadata.device][metadata.indicator]
                   }
                 } catch (e) {
                   console.error('Error parsing existing schedule data', e);
@@ -715,21 +734,8 @@
                       };
                     });
 
-                    // Update the config
-                    currentConfig[0] = {
-                      ...currentConfig[0],
-                      deviceOptions: {
-                        ...currentConfig[0].deviceOptions,
-                        [metadata.device]: {
-                          ...currentConfig[0].deviceOptions?.[metadata.device],
-                          [metadata.indicator]: newScheduleData
-                        }
-                      }
-                    };
-
-                    // Save the config
-                    await homebridge.updatePluginConfig([...currentConfig]);
-                    await homebridge.savePluginConfig();
+                    // Update and save the config
+                    await saveDeviceOption(metadata, newScheduleData);
 
                     // Show a success message
                     homebridge.toast.success('Schedule saved successfully');
@@ -757,30 +763,19 @@
                 const input = document.createElement('input');
                 input.type = 'number';
                 input.placeholder = metadata.placeholder?.replaceAll('_', ' ') || '';
-                const existingDefaultValue = Number(currentConfig[0].deviceOptions?.[metadata.device]?.[metadata.indicator] ?? 0);
+                const existingDefaultValue = Number(deviceOptions?.[metadata.device]?.[metadata.indicator] ?? 0);
                 input.defaultValue = existingDefaultValue;
                 td.appendChild(input);
                 tr.appendChild(td)
                 document.getElementById('deviceAdvancedOptions').appendChild(tr)
                 input.addEventListener('change', async () => {
                   const value = Number(event.target.value);
-                  currentConfig[0] = {
-                    ...currentConfig[0],
-                    deviceOptions: {
-                      ...currentConfig[0].deviceOptions,
-                      [metadata.device]: {
-                        ...currentConfig[0].deviceOptions?.[metadata.device],
-                        [metadata.indicator]: value
-                      }
-                    }
-                  };
-                  await homebridge.updatePluginConfig([...currentConfig]);
-                  await homebridge.savePluginConfig();
+                  await saveDeviceOption(metadata, value);
                 });
 
               } else if (metadata.type === 'boolean') {
                 const switchDiv = document.createElement('div');
-                const existingDefaultValue = Boolean(currentConfig[0].deviceOptions?.[metadata.device]?.[metadata.indicator] ?? false);
+                const existingDefaultValue = Boolean(deviceOptions?.[metadata.device]?.[metadata.indicator] ?? false);
                 // input.type = 'checkbox';
                 switchDiv.innerHTML = `
                   <label class="ios-switch" style="margin-bottom: 0; width: 42px; height: 24px;">
@@ -798,24 +793,13 @@
 
                 enableCheckbox.addEventListener('change', async () => {
                   const value = Boolean(enableCheckbox.checked ?? false);
-                  currentConfig[0] = {
-                    ...currentConfig[0],
-                    deviceOptions: {
-                      ...currentConfig[0].deviceOptions,
-                      [metadata.device]: {
-                        ...currentConfig[0].deviceOptions?.[metadata.device],
-                        [metadata.indicator]: value
-                      }
-                    }
-                  };
-                  await homebridge.updatePluginConfig([...currentConfig]);
-                  await homebridge.savePluginConfig();
+                  await saveDeviceOption(metadata, value);
                 });
               } else {
                 const input = document.createElement('input');
                 input.type = 'text';
                 input.placeholder = metadata.placeholder?.replaceAll('_', ' ') || '';
-                const existingDefaultValue = currentConfig[0].deviceOptions?.[metadata.device]?.[metadata.indicator] ?? "";
+                const existingDefaultValue = deviceOptions?.[metadata.device]?.[metadata.indicator] ?? "";
                 input.defaultValue = existingDefaultValue;
                 td.appendChild(input);
                 tr.appendChild(td)
@@ -823,18 +807,7 @@
 
                 input.addEventListener('change', async () => {
                   const value = event.target.value ?? "";
-                  currentConfig[0] = {
-                    ...currentConfig[0],
-                    deviceOptions: {
-                      ...currentConfig[0].deviceOptions,
-                      [metadata.device]: {
-                        ...currentConfig[0].deviceOptions?.[metadata.device],
-                        [metadata.indicator]: value
-                      }
-                    }
-                  };
-                  await homebridge.updatePluginConfig([...currentConfig]);
-                  await homebridge.savePluginConfig();
+                  await saveDeviceOption(metadata, value);
                 });
               }
             })
@@ -890,8 +863,9 @@
       enablePlugin = async () => {
         homebridge.showSpinner();
         document.getElementById('disabledBanner').style.display = 'none';
-        currentConfig[0].disablePlugin = false;
-        await homebridge.updatePluginConfig(currentConfig);
+        const blocks = await getConfigBlocks();
+        blocks[0].disablePlugin = false;
+        await homebridge.updatePluginConfig(blocks);
         await homebridge.savePluginConfig();
         homebridge.hideSpinner();
       };
