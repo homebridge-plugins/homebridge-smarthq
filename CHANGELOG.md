@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: keep the lower oven tile working when the oven does not give its cook mode at the start
 - fix: show no response instead of off on an energy tile when the state is not known
 - fix: show at once in homekit when a washer or dryer starts, stops or is opened
+- fix: show no response instead of 0 or an old value when an oven gives no temperature
 
 ## v0.11.5 (2026-12-29)
 

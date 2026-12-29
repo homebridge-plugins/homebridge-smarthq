@@ -215,13 +215,11 @@ export class SmartHQOven extends deviceBase {
   // an oven is not something to ship on an untested guess.
   private lowerOvenLight?: Service
   private lowerOvenTempSensor?: Service
-  private lastCavityTempC?: number
   private cavityTempMissingLogged = false
   private lowerTempRemovalLogged = false
   private lowerOvenThermostat?: Service
   private lowerOvenBakeSwitch?: Service
   private lastLowerTargetTempF = 350
-  private lastLowerCavityTempC?: number
   private lowerProbeTempSensor?: Service
   private lowerCookTimeValve?: Service
   private lowerProbeMissingLogged: boolean = false
@@ -423,21 +421,11 @@ export class SmartHQOven extends deviceBase {
       .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
       .setProps({ minValue: -20, maxValue: 500, minStep: 0.1 })
       .onGet(async () => {
-        try {
-          // CurrentTemperature is mandatory on a Thermostat, so the tile cannot
-          // simply be withheld - hold the last real reading rather than
-          // reporting a 0°C the oven never saw
-          const celsius = await this.getCavityTempC()
-          if (celsius === undefined) {
-            this.reportMissingCavityTemperature()
-            return this.lastCavityTempC ?? 0
-          }
-          this.lastCavityTempC = celsius
-          return celsius
-        } catch (error: any) {
-          this.warnLog?.(`Oven Temperature error: ${error?.message ?? error}`)
-          return this.lastCavityTempC ?? 0
+        const celsius = await this.getCavityTempC()
+        if (celsius === undefined) {
+          this.reportMissingCavityTemperature()
         }
+        return this.measuredOrFail(celsius)
       })
     ovenThermostat
       .getCharacteristic(this.platform.Characteristic.TargetTemperature)
@@ -833,19 +821,7 @@ export class SmartHQOven extends deviceBase {
       thermostat
         .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
         .setProps({ minValue: -20, maxValue: 500, minStep: 0.1 })
-        .onGet(async () => {
-          try {
-            const celsius = await this.getLowerCavityTempC()
-            if (celsius === undefined) {
-              return this.lastLowerCavityTempC ?? 0
-            }
-            this.lastLowerCavityTempC = celsius
-            return celsius
-          } catch (error: any) {
-            this.warnLog?.(`Lower Oven Temperature error: ${error?.message ?? error}`)
-            return this.lastLowerCavityTempC ?? 0
-          }
-        })
+        .onGet(async () => this.measuredOrFail(await this.getLowerCavityTempC()))
       thermostat
         .getCharacteristic(this.platform.Characteristic.TargetTemperature)
         .setProps({ minValue: 76.5, maxValue: 288, minStep: 0.5 })
@@ -961,8 +937,20 @@ export class SmartHQOven extends deviceBase {
     setTimeout(() => service?.updateCharacteristic(TargetHeatingCoolingState, TargetHeatingCoolingState.HEAT), 500)
   }
 
+  /**
+   * A temperature for a tile. ⚠️ Never show 0 or the last one when there is none:
+   * a hot oven then looks cold. Some ovens refuse the read after each restart until
+   * they heat, as the JS760 of #8 does.
+   */
+  private measuredOrFail(celsius: number | undefined): number {
+    if (celsius === undefined) {
+      throw noResponse(this.hap)
+    }
+    return celsius
+  }
+
   private async getLowerCavityTempC(): Promise<number | undefined> {
-    const hex = await this.try_get_erd_value(ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE)
+    const hex = await this.readErdOrFail(ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE)
     if (!hex) {
       return undefined
     }
@@ -1014,14 +1002,7 @@ export class SmartHQOven extends deviceBase {
       lowerOvenTempSensor
         .getCharacteristic(this.platform.Characteristic.CurrentTemperature)
         .setProps({ minValue: -20, maxValue: 500, minStep: 0.1 })
-        .onGet(async () => {
-          try {
-            return await this.getLowerCavityTempC() ?? 0
-          } catch (error: any) {
-            this.warnLog?.(`Lower Oven Temperature error: ${error?.message ?? error}`)
-            return 0
-          }
-        })
+        .onGet(async () => this.measuredOrFail(await this.getLowerCavityTempC()))
       return
     }
 
@@ -1041,14 +1022,14 @@ export class SmartHQOven extends deviceBase {
   /**
    * Say once that the cavity temperature is unavailable. It cannot be hidden -
    * CurrentTemperature is mandatory on a Thermostat - so it is worth saying why
-   * the reading is not moving.
+   * the tile has no reading.
    */
   private reportMissingCavityTemperature(): void {
     if (this.cavityTempMissingLogged) {
       return
     }
     this.cavityTempMissingLogged = true
-    this.warnLog?.('The oven is not reporting its cavity temperature, so the temperature shown is the last known reading')
+    this.warnLog?.('The oven does not report its temperature now, so its tile says No Response for the temperature. Some ovens only report it once they heat')
   }
 
   private async syncLowerProbeSensor(): Promise<void> {
@@ -1088,8 +1069,8 @@ export class SmartHQOven extends deviceBase {
    * `ovenTemperatureSource: 'display'` (#160). Only then is the display read,
    * with the raw sensor used when the display gives no reading.
    *
-   * Returns undefined when the appliance does not answer, so a caller can tell
-   * "no reading" from a real one.
+   * Returns undefined when the appliance does not report it, so a caller can tell
+   * "no reading" from a real one. Throws when it could not be read.
    */
   private async getCavityTempC(): Promise<number | undefined> {
     if (this.device?.ovenTemperatureSource === 'display') {
@@ -1101,7 +1082,7 @@ export class SmartHQOven extends deviceBase {
         return fToC(tempF)
       }
     }
-    const hex = await this.try_get_erd_value(ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE)
+    const hex = await this.readErdOrFail(ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE)
     if (!hex) {
       return undefined
     }
@@ -1456,7 +1437,6 @@ export class SmartHQOven extends deviceBase {
           {
             const celsius = await this.getCavityTempC()
             if (celsius !== undefined) {
-              this.lastCavityTempC = celsius
               this.ovenThermostat?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, celsius)
             }
           }
@@ -1537,7 +1517,6 @@ export class SmartHQOven extends deviceBase {
           {
             const lowerCelsius = await this.getLowerCavityTempC()
             if (lowerCelsius !== undefined) {
-              this.lastLowerCavityTempC = lowerCelsius
               this.lowerOvenThermostat?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, lowerCelsius)
               this.lowerOvenTempSensor?.updateCharacteristic(this.platform.Characteristic.CurrentTemperature, lowerCelsius)
             }

@@ -455,6 +455,36 @@ describe('the tiles of an appliance after a restart', () => {
     })
   })
 
+  /** A hot oven looked cold: the tile said 0, or the temperature from before. */
+  it.each([
+    [
+      'Oven',
+      ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE,
+    ],
+    [
+      'Lower Oven',
+      ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE,
+    ],
+    [
+      'Lower Oven Temperature',
+      ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE,
+    ],
+  ])('say No Response for the temperature of %s when there is none', async (tile, erd) => {
+    erds = { ...doubleOven, [erd]: '0168' } // 360F
+    await start(SmartHQOven)
+    const read = () => accessory.getService(tile).getCharacteristic(api.hap.Characteristic.CurrentTemperature).handleGetRequest()
+    await expect(read()).resolves.toBeCloseTo(182.2, 0)
+
+    failing = failed => failed === erd
+    await expect(read()).rejects.toBe(-70402)
+    failing = () => false
+    await expect(read()).resolves.toBeCloseTo(182.2, 0)
+
+    // Some ovens refuse it until they heat
+    delete erds[erd]
+    await expect(read()).rejects.toBe(-70402)
+  })
+
   /** Only its light, temperature sensor, probe and cook time followed the lower oven. */
   describe('of the lower oven follow what is done at its panel', () => {
     const off = {
