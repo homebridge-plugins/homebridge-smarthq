@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file. This projec
 - test: check that no failed read or command from a timer ends homebridge
 - fix: do not show a fridge door as open when the fridge does not have that door
 - fix: keep the saved login for later when ge cannot be reached at the start
+- fix(deps): read the ge login pages with parse5, as cheerio brings known security problems along
 
 ## v0.11.2 (2026-12-28)
 

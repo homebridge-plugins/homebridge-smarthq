@@ -1,13 +1,12 @@
+import type { HtmlElement } from './htmlPage.js'
+
 import axios from 'axios'
 import { wrapper } from 'axios-cookiejar-support'
-import * as cheerio from 'cheerio'
-import pkg from 'lodash'
 import { custom, Issuer } from 'openid-client'
 import { CookieJar } from 'tough-cookie'
 
+import { parseHtml } from './htmlPage.js'
 import { LOGIN_URL, OAUTH2_CLIENT_ID, OAUTH2_CLIENT_SECRET, OAUTH2_REDIRECT_URI } from './settings.js'
-
-const { keyBy, mapValues } = pkg
 
 // The openid-client default timeout of 3500ms is too tight for slower networks
 // and DNS setups, causing 'outgoing request timed out after 3500ms' login
@@ -65,11 +64,7 @@ export default async function getAccessToken(username: string, password: string,
 
   const htmlPageResponse = await aclient.get(oauthUrl)
 
-  const page = cheerio.load(htmlPageResponse.data)
-  const carryInputs = mapValues(
-    keyBy(page('#frmsignin').serializeArray(), o => o.name),
-    t => t.value,
-  )
+  const carryInputs = parseHtml(htmlPageResponse.data).byId('frmsignin')?.submittedValues() ?? {}
 
   const body = new URLSearchParams({ ...carryInputs, username, password })
 
@@ -148,24 +143,17 @@ export default async function getAccessToken(username: string, password: string,
       // MFA enrollment page
       if (respText.includes('Add Multi-Factor Authentication') || respText.includes('addMfaForm')) {
         try {
-          const $ = cheerio.load(respText)
-          const mfaForm = $('#addMfaForm')
-          if (!mfaForm || mfaForm.length === 0) {
+          const page = parseHtml(respText)
+          const mfaForm = page.byId('addMfaForm')
+          if (!mfaForm) {
             throw new Error('MFA form not found')
           }
 
-          const formData: Record<string, string> = {}
-          mfaForm.find('input').each((i, el) => {
-            const name = $(el).attr('name')
-            if (!name) {
-              return
-            }
-            formData[name] = $(el).val() as string || ''
-          })
+          const formData = mfaForm.inputValues()
 
           // Try meta tag for CSRF if not present
           if (!formData._csrf) {
-            const csrfMeta = $('meta[name="_csrf"]').attr('content')
+            const csrfMeta = page.all('meta', { name: '_csrf' })[0]?.attr('content')
             if (csrfMeta) {
               formData._csrf = csrfMeta
             }
@@ -216,12 +204,9 @@ export default async function getAccessToken(username: string, password: string,
       // Terms acceptance page
       if (respText.includes('Almost Finished') && respText.includes('/oauth2/terms/accept')) {
         try {
-          const $ = cheerio.load(respText)
-          let termsForm = $('#termsform')
-          if (!termsForm || termsForm.length === 0) {
-            termsForm = $('form[name=\'termsform\']')
-          }
-          if (!termsForm || termsForm.length === 0) {
+          const page = parseHtml(respText)
+          const termsForm = page.byId('termsform') ?? page.all('form', { name: 'termsform' })[0]
+          if (!termsForm) {
             // Fallback: try to extract required fields with regex
             const formData: Record<string, string> = {}
             const sigMatch = respText.match(/name="signature"\s+value="([^"]+)"/)
@@ -283,20 +268,13 @@ export default async function getAccessToken(username: string, password: string,
           }
 
           // Collect inputs from the form
-          const formData: Record<string, string> = {}
-          termsForm.find('input').each((i, el) => {
-            const name = $(el).attr('name')
-            if (!name) {
-              return
-            }
-            formData[name] = $(el).val() as string || ''
-          })
+          const formData = termsForm.inputValues()
           // Set checkboxes to accepted
           formData.developerTerms = 'on'
           formData.connected_terms = 'on'
 
           if (!formData._csrf) {
-            const csrfMeta = $('meta[name="_csrf"]').attr('content')
+            const csrfMeta = page.all('meta', { name: '_csrf' })[0]?.attr('content')
             if (csrfMeta) {
               formData._csrf = csrfMeta
             }
@@ -350,11 +328,10 @@ export default async function getAccessToken(username: string, password: string,
       // action attribute because the page script sets it, so the targets are
       // fixed here. A code emailed during one login is accepted by a later
       // one, which lets the user restart with the code in the config.
-      const $verify = cheerio.load(respText)
-      const verifyOptionForm = $verify('#verifyOptionForm')
-      const verifyTotpForm = $verify('#verifyTotp')
-      if (verifyOptionForm.length > 0 || verifyTotpForm.length > 0) {
-        const csrf = ($verify('input[name="_csrf"]').first().val() as string | undefined) ?? $verify('meta[name="_csrf"]').attr('content')
+      const verifyPage = parseHtml(respText)
+      const verifyOptionForm = verifyPage.byId('verifyOptionForm')
+      if (verifyOptionForm || verifyPage.byId('verifyTotp')) {
+        const csrf = verifyPage.all('input', { name: '_csrf' })[0]?.attr('value') ?? verifyPage.all('meta', { name: '_csrf' })[0]?.attr('content')
         const postVerify = async (path: string, fields: Record<string, string>) => {
           const resp = await aclient({
             method: 'POST',
@@ -389,14 +366,14 @@ export default async function getAccessToken(username: string, password: string,
           return continueWith(await postVerify('/account/active/security/verify/totpcode/process', { mfaType: 'email', totpCode: code }))
         }
 
-        if (verifyOptionForm.length > 0) {
-          if ($verify('#email_btn').length === 0) {
+        if (verifyOptionForm) {
+          if (!verifyPage.byId('email_btn')) {
             throw new Error('2FA verification failed: email is not offered as a verification method, which is the only one this plugin supports')
           }
           return continueWith(await postVerify('/account/active/security/verify/sendtotp', { mfaType: 'email' }))
         }
 
-        const onCodeEntryPage = $verify('#totpCode').length > 0
+        const onCodeEntryPage = verifyPage.byId('totpCode') !== undefined
         if (mfaAttempted) {
           // The code entry page came back, so the code was rejected. Ask for a
           // fresh one so the next restart does not resubmit the stale code
@@ -421,38 +398,22 @@ export default async function getAccessToken(username: string, password: string,
       // code field. Debug details are included in the errors so a failed guess
       // is reportable.
       if (/verification code|security code|multi-?factor|two-?factor|one-?time (?:pass)?code|enter (?:the |your )?code/i.test(respText)) {
-        const $ = cheerio.load(respText)
-        let challengeFormEl: any = null
-        let codeInputName: string | undefined
+        const page = parseHtml(respText)
+        const isCodeInput = (input: HtmlElement) => {
+          const type = (input.attr('type') ?? 'text').toLowerCase()
+          return ![
+            'hidden',
+            'submit',
+            'checkbox',
+            'password',
+            'email',
+          ].includes(type)
+          && /code|otp|pin|mfa|token/i.test(`${input.attr('name') ?? ''} ${input.attr('id') ?? ''}`)
+        }
+        const challengeForm = page.all('form').find(form => form.all('input').some(isCodeInput))
+        const codeInputName = challengeForm?.all('input').find(input => isCodeInput(input) && input.attr('name'))?.attr('name')
 
-        $('form').each((_, formEl) => {
-          if (challengeFormEl) {
-            return
-          }
-          $(formEl).find('input').each((__, inputEl) => {
-            if (codeInputName) {
-              return
-            }
-            const input = $(inputEl)
-            const type = (input.attr('type') ?? 'text').toLowerCase()
-            if ([
-              'hidden',
-              'submit',
-              'checkbox',
-              'password',
-              'email',
-            ].includes(type)) {
-              return
-            }
-            const nameAndId = `${input.attr('name') ?? ''} ${input.attr('id') ?? ''}`
-            if (/code|otp|pin|mfa|token/i.test(nameAndId)) {
-              challengeFormEl = formEl
-              codeInputName = input.attr('name')
-            }
-          })
-        })
-
-        if (challengeFormEl && codeInputName) {
+        if (challengeForm && codeInputName) {
           if (mfaAttempted) {
             throw new Error('2FA verification failed: the code was not accepted (wrong or expired). Restart Homebridge to trigger a fresh code, update the "2FA Verification Code" setting with the new code, then restart once more.')
           }
@@ -461,18 +422,10 @@ export default async function getAccessToken(username: string, password: string,
           }
           mfaAttempted = true
 
-          const challengeForm = $(challengeFormEl)
-          const formData: Record<string, string> = {}
-          challengeForm.find('input').each((i, el) => {
-            const name = $(el).attr('name')
-            if (!name) {
-              return
-            }
-            formData[name] = $(el).val() as string || ''
-          })
+          const formData = challengeForm.inputValues()
           formData[codeInputName] = mfaCode
           if (!formData._csrf) {
-            const csrfMeta = $('meta[name="_csrf"]').attr('content')
+            const csrfMeta = page.all('meta', { name: '_csrf' })[0]?.attr('content')
             if (csrfMeta) {
               formData._csrf = csrfMeta
             }
@@ -514,9 +467,9 @@ export default async function getAccessToken(username: string, password: string,
 
       // Include what the page looked like so unknown interstitials can be
       // reported and added to the handlers above
-      const $unknown = cheerio.load(respText)
-      const pageTitle = $unknown('title').text().trim()
-      const pageForms = $unknown('form').map((i, el) => $unknown(el).attr('id') || $unknown(el).attr('name') || $unknown(el).attr('action') || 'unnamed').get().join(', ')
+      const unknownPage = parseHtml(respText)
+      const pageTitle = unknownPage.all('title').map(title => title.text()).join('').trim()
+      const pageForms = unknownPage.all('form').map(form => form.attr('id') || form.attr('name') || form.attr('action') || 'unnamed').join(', ')
       const pageDetails = [
         pageTitle
           ? `page title: "${pageTitle}"`
