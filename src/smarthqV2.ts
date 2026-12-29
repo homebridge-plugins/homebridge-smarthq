@@ -6,6 +6,8 @@ import type { Device, ServiceMessage, SmartHQClient } from 'ge-smarthq'
 
 import type { SmartHQPlatform } from './platform.js'
 
+import { DISCOVERY_RETRY_MAX_MS } from './settings.js'
+
 /**
  * ⚠️ ge-smarthq is loaded with a dynamic import, never a static one.
  *
@@ -62,18 +64,29 @@ export interface V2Service {
 
 export type ServiceUpdateListener = (service: ServiceMessage) => void
 
+export type ConnectionListener = (connected: boolean) => void
+
+/** The first wait before opening the websocket again. It doubles each time. */
+const RECONNECT_MS = 1000
+
 export class SmartHQV2 {
   private client?: SmartHQClient
   private clientClass?: SmartHQClientClass
   private connecting?: Promise<void>
   private connected = false
   private listening = false
+  /** Set at shutdown, so that the websocket is not opened again */
+  private closed = false
+  private reconnectAttempts = 0
+  private reconnectTimer?: ReturnType<typeof setTimeout>
 
   /** v1 applianceId (the smoker's `updId`) -> v2 deviceId */
   private deviceIdByApplianceId = new Map<string, string>()
 
   /** v2 deviceId -> listeners wanting that device's pushes */
   private listeners = new Map<string, Set<ServiceUpdateListener>>()
+
+  private connectionListeners = new Set<ConnectionListener>()
 
   constructor(private readonly platform: SmartHQPlatform) {}
 
@@ -132,6 +145,7 @@ export class SmartHQV2 {
         debug: false,
       })
       this.takeOverRefresh(this.client, clientClass)
+      this.takeOverReconnect(this.client)
     }
     this.seedToken(clientClass)
     return this.client
@@ -171,6 +185,39 @@ export class SmartHQV2 {
     }
   }
 
+  /**
+   * ⚠️ Replace the library's reconnect too. It stops for good after five attempts,
+   * or after one when GE does not give it a websocket address, so an internet
+   * outage of a minute left the smoker without live data until the next restart.
+   */
+  private takeOverReconnect(client: SmartHQClient): void {
+    ;(client as any).attemptReconnect = async () => {}
+  }
+
+  /** Open the websocket again after a drop, and keep trying until that works. */
+  private reconnectLater(): void {
+    if (this.closed || this.reconnectTimer) {
+      return
+    }
+    const delay = Math.min(RECONNECT_MS * 2 ** this.reconnectAttempts, DISCOVERY_RETRY_MAX_MS)
+    this.reconnectAttempts++
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = undefined
+      try {
+        await this.connect()
+      } catch (error: any) {
+        void this.platform.debugLog(`v2 websocket could not be opened again: ${error?.message ?? error}`)
+        this.reconnectLater()
+      }
+    }, delay)
+  }
+
+  private reportConnection(connected: boolean): void {
+    for (const listener of this.connectionListeners) {
+      listener(connected)
+    }
+  }
+
   /** Pass on what the client reports. Only once, as a failed connect is tried again. */
   private listen(client: SmartHQClient): void {
     if (this.listening) {
@@ -193,12 +240,16 @@ export class SmartHQV2 {
 
     client.on('connected', () => {
       this.connected = true
+      this.reconnectAttempts = 0
       void this.platform.debugLog('v2 websocket connected')
+      this.reportConnection(true)
     })
 
     client.on('disconnected', () => {
       this.connected = false
       void this.platform.debugLog('v2 websocket disconnected')
+      this.reportConnection(false)
+      this.reconnectLater()
     })
 
     client.on('error', (error: any) => {
@@ -298,7 +349,23 @@ export class SmartHQV2 {
     }
   }
 
+  /**
+   * Hear when the websocket drops and when it is open again. Nothing is pushed in
+   * between, so a device has to read its state again then. Returns an unsubscribe
+   * function.
+   */
+  onConnectionChange(listener: ConnectionListener): () => void {
+    this.connectionListeners.add(listener)
+    return () => {
+      this.connectionListeners.delete(listener)
+    }
+  }
+
   async disconnect(): Promise<void> {
+    this.closed = true
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
+    this.connectionListeners.clear()
     if (this.client) {
       await this.client.disconnect()
     }

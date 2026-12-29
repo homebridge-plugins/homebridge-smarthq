@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 
+## v0.11.4 (Pending Release)
+
+### Changed
+
+- fix: show no response for a smoker without a live connection, and read it again afterwards
+
 ## v0.11.3 (2026-12-29)
 
 ### Changed

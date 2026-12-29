@@ -89,6 +89,12 @@ const HK_TEMP_MAX_C = 200
 const HK_TARGET_MIN_C = 70
 const HK_TARGET_MAX_C = 150
 
+/**
+ * How long the live connection may be gone before the tile says No Response. GE
+ * closes it now and then, and it is normally back within a few seconds.
+ */
+const CONNECTION_LOST_MS = 30 * 1000
+
 export function clampToHomeKitCelsius(celsius: number): number {
   return Math.min(HK_TEMP_MAX_C, Math.max(HK_TEMP_MIN_C, celsius))
 }
@@ -147,8 +153,11 @@ export function cavitySetpointCelsius(
 export class SmartHQSmoker extends deviceBase {
   private deviceId?: string
   private unsubscribe?: () => void
+  private unsubscribeConnection?: () => void
   private revertTimer?: ReturnType<typeof setTimeout>
   private startTimer?: ReturnType<typeof setTimeout>
+  private lostTimer?: ReturnType<typeof setTimeout>
+  private rereadTimer?: ReturnType<typeof setTimeout>
   private stopped = false
 
   private thermostatService?: Service
@@ -157,6 +166,10 @@ export class SmartHQSmoker extends deviceBase {
   private probeTempC?: number
   private setpointC?: number
   private stateKnown = false
+  /** The live connection is gone, so changes are missed */
+  private disconnected = false
+  /** The connection dropped, and the state was not read again since */
+  private missedChanges = false
   private cooking = false
   private smoking = false
   private activeMode?: string
@@ -257,7 +270,10 @@ export class SmartHQSmoker extends deviceBase {
     }
   }
 
-  /** Before the first reading there is nothing to show: a smoker which is on would look off */
+  /**
+   * Before the first reading there is nothing to show, and without a connection it
+   * is old: a smoker which is on would look off
+   */
   private whenKnown(value: CharacteristicValue): CharacteristicValue {
     if (!this.stateKnown) {
       throw noResponse(this.hap)
@@ -332,20 +348,61 @@ export class SmartHQSmoker extends deviceBase {
       })
       this.publish()
     })
+    this.unsubscribeConnection = this.platform.v2.onConnectionChange(connected => this.connectionChanged(connected))
+  }
+
+  private connectionChanged(connected: boolean): void {
+    clearTimeout(this.rereadTimer)
+    this.disconnected = !connected
+    if (!connected) {
+      this.missedChanges = true
+      this.lostTimer ??= setTimeout(() => {
+        this.stateKnown = false
+        void this.warnLog('Smoker lost its live connection, so it shows No Response until that is back')
+      }, CONNECTION_LOST_MS)
+    } else if (this.missedChanges) {
+      void this.readAgain()
+    }
+  }
+
+  /** Read what was missed while the connection was gone. The tile waits for this. */
+  private async readAgain(attempt = 0): Promise<void> {
+    const wasLost = !this.stateKnown
+    try {
+      await this.refreshAll()
+      if (wasLost && this.stateKnown) {
+        await this.infoLog('Smoker has its live connection back')
+      }
+    } catch (error: any) {
+      // When the connection drops again, its return starts a new read
+      if (this.stopped || this.disconnected) {
+        return
+      }
+      const delay = Math.min(DISCOVERY_RETRY_MS * 2 ** attempt, DISCOVERY_RETRY_MAX_MS)
+      this.rereadTimer = setTimeout(() => this.readAgain(attempt + 1), delay)
+      await this.debugLog(`Smoker could not be read again: ${error?.message ?? error}, trying again in ${delay / 1000} seconds`)
+    }
   }
 
   /**
    * One full read of every service, used at startup so the accessory is
-   * populated before the first push arrives.
+   * populated before the first push arrives, and after the connection was gone.
    */
   private async refreshAll(): Promise<void> {
     if (!this.deviceId) {
       return
     }
     const services = await this.platform.v2.getServices(this.deviceId)
+    // It dropped again during the read, so the next connection reads once more
+    if (this.stopped || this.disconnected) {
+      return
+    }
     for (const service of services) {
       this.applyService(service)
     }
+    clearTimeout(this.lostTimer)
+    this.lostTimer = undefined
+    this.missedChanges = false
     this.stateKnown = true
     this.publish()
   }
@@ -399,6 +456,9 @@ export class SmartHQSmoker extends deviceBase {
    * that has simply not reported yet.
    */
   private publish(): void {
+    if (!this.stateKnown) {
+      return
+    }
     if (this.probeTempC !== undefined) {
       this.thermostatService?.updateCharacteristic(
         this.platform.Characteristic.CurrentTemperature,
@@ -445,8 +505,12 @@ export class SmartHQSmoker extends deviceBase {
   public shutdown(): void {
     this.stopped = true
     clearTimeout(this.startTimer)
+    clearTimeout(this.lostTimer)
+    clearTimeout(this.rereadTimer)
     this.unsubscribe?.()
     this.unsubscribe = undefined
+    this.unsubscribeConnection?.()
+    this.unsubscribeConnection = undefined
     clearTimeout(this.revertTimer)
     this.revertTimer = undefined
   }

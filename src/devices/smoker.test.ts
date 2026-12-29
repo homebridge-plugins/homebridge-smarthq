@@ -249,6 +249,7 @@ describe('starting a smoker', () => {
         ]),
         connect: vi.fn(async () => {}),
         onServiceUpdate: vi.fn(() => () => {}),
+        onConnectionChange: vi.fn(() => () => {}),
         ...v2,
       },
     } as any, accessory, device)
@@ -296,5 +297,101 @@ describe('starting a smoker', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
 
     expect(resolveDeviceId).toHaveBeenCalledTimes(1)
+  })
+
+  /**
+   * Nothing is pushed while the live connection is gone. The tile kept the values
+   * from before, also after the connection was back.
+   */
+  describe('whose live connection drops', () => {
+    const reading = (runStatus: string) => [
+      {
+        serviceId: '1',
+        serviceType: 'cloud.smarthq.service.cooking.state.v1',
+        domainType: 'cloud.smarthq.domain.cooking',
+        state: { runStatus: `cloud.smarthq.type.runstatus.${runStatus}` },
+      },
+    ]
+
+    async function startConnected() {
+      const getServices = vi.fn(async () => reading('active'))
+      const { smoker, state } = makeSmoker({ getServices })
+      await vi.advanceTimersByTimeAsync(0)
+      const v2 = smoker.platform.v2 as any
+      const connection = v2.onConnectionChange.mock.calls[0]?.[0] ?? (() => {})
+      const push = v2.onServiceUpdate.mock.calls[0][1]
+      return {
+        smoker,
+        state,
+        getServices,
+        connection,
+        push,
+      }
+    }
+
+    it('shows No Response until it is back, and then what it is now', async () => {
+      const { state, getServices, connection, push } = await startConnected()
+      connection(false)
+      await vi.advanceTimersByTimeAsync(31 * 1000)
+      await expect(state.handleGetRequest()).rejects.toBe(-70402)
+
+      getServices.mockResolvedValue(reading('idle'))
+      connection(true)
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(state.handleGetRequest()).resolves.toBe(0)
+
+      push(reading('active')[0])
+      await expect(state.handleGetRequest()).resolves.toBe(1)
+    })
+
+    it('does not flicker for a short drop, but reads what was missed', async () => {
+      const { state, getServices, connection } = await startConnected()
+      connection(false)
+      await vi.advanceTimersByTimeAsync(5 * 1000)
+      await expect(state.handleGetRequest()).resolves.toBe(1)
+
+      getServices.mockResolvedValue(reading('idle'))
+      connection(true)
+      await vi.advanceTimersByTimeAsync(60 * 1000)
+      await expect(state.handleGetRequest()).resolves.toBe(0)
+      expect(getServices).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps saying No Response until the new read works', async () => {
+      const { state, getServices, connection } = await startConnected()
+      connection(false)
+      getServices.mockRejectedValueOnce(new Error('GE is down')).mockRejectedValueOnce(new Error('GE is down'))
+      connection(true)
+      await vi.advanceTimersByTimeAsync(31 * 1000)
+      await expect(state.handleGetRequest()).rejects.toBe(-70402)
+
+      await vi.advanceTimersByTimeAsync(60 * 1000)
+      await expect(state.handleGetRequest()).resolves.toBe(1)
+    })
+
+    it('does not trust a read when the connection dropped again during it', async () => {
+      const { state, getServices, connection } = await startConnected()
+      connection(false)
+      let answer: (services: any) => void = () => {}
+      getServices.mockImplementationOnce(() => new Promise((resolve) => {
+        answer = resolve
+      }))
+      connection(true)
+      connection(false)
+      answer(reading('active'))
+      await vi.advanceTimersByTimeAsync(31 * 1000)
+
+      await expect(state.handleGetRequest()).rejects.toBe(-70402)
+    })
+
+    it('leaves nothing running after a shutdown', async () => {
+      const { smoker, connection } = await startConnected()
+      const before = vi.getTimerCount()
+      connection(false)
+      expect(vi.getTimerCount()).toBe(before + 1)
+      smoker.shutdown()
+
+      expect(vi.getTimerCount()).toBe(before)
+    })
   })
 })

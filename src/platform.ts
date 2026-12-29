@@ -216,8 +216,8 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
     this.writeEnergyStatus()
 
     // The v2 websocket is shared by every v2 appliance, so the platform owns
-    // closing it. ge-smarthq reconnects with backoff on its own, so one left
-    // open keeps waking up and reconnecting after Homebridge has gone.
+    // closing it. It is opened again after a drop, so one left open keeps
+    // waking up and reconnecting after Homebridge has gone.
     void this.v2Transport?.disconnect().catch(() => {})
   }
 

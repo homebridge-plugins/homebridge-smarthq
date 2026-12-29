@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SmartHQV2 } from './smarthqV2.js'
 
@@ -100,7 +102,6 @@ describe('borrowing the plugin token for v2', () => {
 /** The library reports a websocket it could not start as an event, and does not throw */
 describe('opening the v2 websocket', () => {
   it('fails when the library could not start it, so that it can be tried again', async () => {
-    const { EventEmitter } = await import('node:events')
     const client: any = new EventEmitter()
     client.connect = vi.fn(async () => {}).mockImplementationOnce(async () => {
       client.emit('error', new Error('WebSocket connection failed'))
@@ -117,5 +118,82 @@ describe('opening the v2 websocket', () => {
     v2.onServiceUpdate('smoker', listener)
     client.emit('service_update', { deviceId: 'smoker' })
     expect(listener).toHaveBeenCalledTimes(1)
+  })
+})
+
+/**
+ * The library stops for good after five attempts, or after one when GE does not
+ * give it a websocket address. A smoker then had no live data until a restart.
+ */
+describe('a v2 websocket that drops', () => {
+  let v2: any
+  let client: any
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    client = Object.assign(new EventEmitter(), {
+      connect: vi.fn(async () => {}),
+      disconnect: vi.fn(async () => {
+        client.emit('disconnected')
+      }),
+    })
+    v2 = new SmartHQV2({
+      debugLog: vi.fn(),
+    } as any)
+    v2.getClient = async () => client
+    await v2.connect()
+    client.emit('connected')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is opened again, however long that takes', async () => {
+    const listener = vi.fn()
+    v2.onConnectionChange(listener)
+    client.connect.mockImplementation(async () => {
+      client.emit('error', new Error('no websocket address'))
+    })
+    client.emit('disconnected')
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+    expect(client.connect.mock.calls.length).toBeGreaterThan(10)
+    expect(client.connect.mock.calls.length).toBeLessThan(30)
+
+    client.connect.mockImplementation(async () => {
+      client.emit('connected')
+    })
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    const attempts = client.connect.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+
+    expect(client.connect).toHaveBeenCalledTimes(attempts)
+    expect(listener.mock.calls).toEqual([
+      [false],
+      [true],
+    ])
+  })
+
+  it('stays closed after a shutdown', async () => {
+    client.emit('disconnected')
+    await v2.disconnect()
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+
+    expect(client.connect).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not also opened again by the library', async () => {
+    const real: any = new SmartHQV2({
+      currentTokenSet: () => ({ access_token: 'token' }),
+      debugLog: vi.fn(),
+    } as any)
+    const library = await real.getClient()
+    expect(Object.getPrototypeOf(library).attemptReconnect).toBeTypeOf('function')
+    library.connect = vi.fn(async () => {})
+
+    await library.attemptReconnect()
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+
+    expect(library.connect).not.toHaveBeenCalled()
   })
 })
