@@ -93,6 +93,7 @@ export class SmartHQWaterFilter extends deviceBase {
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE
       })
+      .onSet(() => this.refuseCommand('Water Flow'))
 
     this.valveService
       .getCharacteristic(this.platform.Characteristic.InUse)

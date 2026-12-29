@@ -8,7 +8,12 @@ import { geApi } from '../geApi.js'
 import { ERD_TYPES } from '../settings.js'
 import { SmartHQAdvantium } from './advantium.js'
 import { SmartHQBeverageCenter } from './beverageCenter.js'
+import { SmartHQClothesDryer } from './clothesDryer.js'
+import { SmartHQClothesWasher } from './clothesWasher.js'
+import { SmartHQCombinationWasherDryer } from './combinationWasherDryer.js'
 import { SmartHQDehumidifier } from './dehumidifier.js'
+import { SmartHQDishDrawer } from './dishDrawer.js'
+import { SmartHQDishWasher } from './dishwasher.js'
 import { SmartHQMicrowave } from './microwave.js'
 import { SmartHQOven } from './oven.js'
 import { SmartHQWaterFilter } from './waterFilter.js'
@@ -291,6 +296,46 @@ describe('the tiles of an appliance after a restart', () => {
       failing = erd => erd === temperature
       await expect(temperatureOf(accessory.getService(tile)).handleGetRequest()).rejects.toBe(-70402)
     })
+  })
+
+  /**
+   * The plugin has no command for these. Some put the old value back, and some even
+   * kept the new one, but Home and Siri said for all of them that it worked.
+   */
+  it.each([
+    ['Cook Time', SmartHQOven],
+    ['Lower Cook Time', SmartHQOven],
+    ['Dishwasher', SmartHQDishWasher],
+    ['Top Drawer', SmartHQDishDrawer],
+    ['Bottom Drawer', SmartHQDishDrawer],
+    ['Washer', SmartHQClothesWasher],
+    ['Washer Running', SmartHQClothesWasher],
+    ['Washer Door Lock', SmartHQClothesWasher],
+    ['Dryer', SmartHQClothesDryer],
+    ['Dryer Running', SmartHQClothesDryer],
+    ['Dryer Door Lock', SmartHQClothesDryer],
+    ['Washer/Dryer', SmartHQCombinationWasherDryer],
+    ['Washer/Dryer Running', SmartHQCombinationWasherDryer],
+    ['Washer/Dryer Door Lock', SmartHQCombinationWasherDryer],
+    ['Water Flow', SmartHQWaterFilter],
+  ])('refuse a command to %s', async (tile, Device) => {
+    erds = {
+      ...doubleOven,
+      [ERD_TYPES.UPPER_OVEN_CURRENT_STATE]: '01',
+      [ERD_TYPES.LOWER_OVEN_CURRENT_STATE]: '01',
+    }
+    await start(Device, { showRunningSwitch: true })
+    const { Active, LockTargetState, On } = api.hap.Characteristic
+    const service = accessory.getService(tile)
+    const control = [Active, On, LockTargetState]
+      .filter(type => service.testCharacteristic(type))
+      .map(type => service.getCharacteristic(type))[0]
+    const before = control.value
+
+    for (const value of [0, 1]) {
+      await expect(control.handleSetRequest(value)).rejects.toBe(-70402)
+    }
+    expect(control.value).toBe(before)
   })
 
   it('add the Cooktop tile once when a live update comes during the check', async () => {

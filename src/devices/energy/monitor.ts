@@ -23,6 +23,7 @@ import type { EnergyHistory } from './history.js'
 import type { EnergyModel, EnergyProfile, EnergyReading } from './models.js'
 import type { EnergyStore } from './store.js'
 
+import { noResponse } from '../../no-response.js'
 import { ERD_TYPES } from '../../settings.js'
 import { resolveProfile } from './models.js'
 
@@ -237,7 +238,6 @@ export class EnergyMonitor {
   private wasActive = false
   private tickTimer?: ReturnType<typeof setInterval>
   private refreshTimer?: ReturnType<typeof setInterval>
-  private snapTimer?: ReturnType<typeof setTimeout>
   private matterRetryTimer?: ReturnType<typeof setTimeout>
   private lastMatterEnergyMs = Number.NEGATIVE_INFINITY
   private lastMatter: { onOff?: boolean, activePower?: number, energy?: number } = {}
@@ -305,6 +305,12 @@ export class EnergyMonitor {
     return this.current.active
   }
 
+  /** The tile cannot start or stop the appliance, and Home and Siri have to say so */
+  private refuseCommand(): never {
+    this.host.infoLog(`The ${energyIds(this.model).tileName} tile can only be viewed, so the command was refused`)
+    throw noResponse(this.host.hap)
+  }
+
   private removeReplacedSwitch(): void {
     if (!this.model.replacesSwitch) {
       return
@@ -338,10 +344,7 @@ export class EnergyMonitor {
 
     outlet.getCharacteristic(Characteristic.On)
       .onGet(() => this.current.active)
-      .onSet(() => {
-        // Read-only: snap the tile back to the appliance's real state
-        setTimeout(() => outlet.updateCharacteristic(Characteristic.On, this.current.active), 1000)
-      })
+      .onSet(() => this.refuseCommand())
     outlet.getCharacteristic(Characteristic.OutletInUse).onGet(() => this.current.active)
 
     if (!outlet.testCharacteristic(this.eve.Consumption)) {
@@ -427,18 +430,9 @@ export class EnergyMonitor {
       handlers: {},
     }
     clusters.onOff = { onOff: this.current.active }
-    const snapBack = async (): Promise<void> => {
-      // Read-only: the tile cannot start or stop the appliance
-      if (this.snapTimer) {
-        clearTimeout(this.snapTimer)
-      }
-      this.snapTimer = setTimeout(() => {
-        this.lastMatter.onOff = undefined
-        this.pushMatter(true)
-      }, 1000)
-    }
+    const refuse = async (): Promise<void> => this.refuseCommand()
     accessory.handlers = {
-      onOff: { on: snapBack, off: snapBack, toggle: snapBack },
+      onOff: { on: refuse, off: refuse, toggle: refuse },
     }
     return accessory
   }
@@ -688,12 +682,8 @@ export class EnergyMonitor {
         clearInterval(timer)
       }
     }
-    for (const timer of [this.snapTimer, this.matterRetryTimer]) {
-      if (timer) {
-        clearTimeout(timer)
-      }
-    }
-    this.tickTimer = this.refreshTimer = this.snapTimer = this.matterRetryTimer = undefined
+    clearTimeout(this.matterRetryTimer)
+    this.tickTimer = this.refreshTimer = this.matterRetryTimer = undefined
     const before = this.meter.totalKwh
     this.meter.update(this.meter.watts)
     this.host.history?.addEnergy(this.storeKey, this.meter.totalKwh - before)

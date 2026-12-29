@@ -188,13 +188,7 @@ export class SmartHQClothesWasher extends deviceBase {
         .onGet(async () => {
           return this.isMachineRunning()
         })
-        .onSet(async () => {
-          // Read-only: snap the tile back to the machine's real state
-          const running = await this.isMachineRunning()
-          setTimeout(() => {
-            runningSwitch.updateCharacteristic(this.platform.Characteristic.On, running)
-          }, 1000)
-        })
+        .onSet(() => this.refuseCommand('Washer Running'))
     } else if (existingRunningSwitch) {
       this.accessory!.removeService(existingRunningSwitch)
     }
@@ -218,6 +212,7 @@ export class SmartHQClothesWasher extends deviceBase {
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE
       })
+      .onSet(() => this.refuseCommand('Washer'))
 
     washerValve
       .getCharacteristic(this.platform.Characteristic.InUse)
@@ -270,6 +265,7 @@ export class SmartHQClothesWasher extends deviceBase {
           ? this.platform.Characteristic.LockTargetState.SECURED
           : this.platform.Characteristic.LockTargetState.UNSECURED
       })
+      .onSet(() => this.refuseCommand('Washer Door Lock'))
 
     // Door Sensor
     const doorSensor = this.accessory!.getService('Washer Door') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Washer Door', 'WasherDoor')

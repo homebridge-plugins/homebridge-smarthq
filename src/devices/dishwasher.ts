@@ -188,18 +188,8 @@ export class SmartHQDishWasher extends deviceBase {
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE
       })
-      .onSet(async () => {
-        // Read-only display - revert the toggle so a tap doesn't silently
-        // pretend to work (dishwashers cannot be started remotely over the
-        // SmartHQ api)
-        this.infoLog('The Dishwasher tile is a read-only display; starting or stopping a cycle from HomeKit is not supported')
-        dishwasherValve.updateCharacteristic(
-          this.platform.Characteristic.Active,
-          await this.isCycleEngaged()
-            ? this.platform.Characteristic.Active.ACTIVE
-            : this.platform.Characteristic.Active.INACTIVE,
-        )
-      })
+      // Dishwashers cannot be started remotely over the SmartHQ api
+      .onSet(() => this.refuseCommand('Dishwasher'))
 
     dishwasherValve
       .getCharacteristic(this.platform.Characteristic.InUse)

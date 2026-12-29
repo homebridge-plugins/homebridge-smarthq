@@ -187,13 +187,7 @@ export class SmartHQClothesDryer extends deviceBase {
         .onGet(async () => {
           return this.isMachineRunning()
         })
-        .onSet(async () => {
-          // Read-only: snap the tile back to the machine's real state
-          const running = await this.isMachineRunning()
-          setTimeout(() => {
-            runningSwitch.updateCharacteristic(this.platform.Characteristic.On, running)
-          }, 1000)
-        })
+        .onSet(() => this.refuseCommand('Dryer Running'))
     } else if (existingRunningSwitch) {
       this.accessory!.removeService(existingRunningSwitch)
     }
@@ -217,6 +211,7 @@ export class SmartHQClothesDryer extends deviceBase {
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE
       })
+      .onSet(() => this.refuseCommand('Dryer'))
 
     dryerValve
       .getCharacteristic(this.platform.Characteristic.InUse)
@@ -269,6 +264,7 @@ export class SmartHQClothesDryer extends deviceBase {
           ? this.platform.Characteristic.LockTargetState.SECURED
           : this.platform.Characteristic.LockTargetState.UNSECURED
       })
+      .onSet(() => this.refuseCommand('Dryer Door Lock'))
 
     // Door Sensor
     const doorSensor = this.accessory!.getService('Dryer Door') ?? this.accessory!.addService(this.platform.Service.ContactSensor, 'Dryer Door', 'DryerDoor')

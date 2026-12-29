@@ -172,15 +172,7 @@ export class SmartHQDishDrawer extends deviceBase {
         .onGet(async () => await this.isCycleEngaged(index)
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE)
-        .onSet(async () => {
-          this.infoLog(`The ${label} tile is a read-only display; starting or stopping a cycle from HomeKit is not supported`)
-          valve.updateCharacteristic(
-            this.platform.Characteristic.Active,
-            await this.isCycleEngaged(index)
-              ? this.platform.Characteristic.Active.ACTIVE
-              : this.platform.Characteristic.Active.INACTIVE,
-          )
-        })
+        .onSet(() => this.refuseCommand(label))
 
       valve
         .getCharacteristic(this.platform.Characteristic.InUse)

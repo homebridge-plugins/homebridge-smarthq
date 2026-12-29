@@ -263,6 +263,7 @@ describe('energyStore', () => {
 class FakeCharacteristic {
   static UUID = 'base'
   value: any = 0
+  setHandler?: () => unknown
   constructor(public displayName = '', public UUID = '', public props: any = {}) {}
   getDefaultValue() {
     return 0
@@ -272,7 +273,8 @@ class FakeCharacteristic {
     return this
   }
 
-  onSet() {
+  onSet(handler: () => unknown) {
+    this.setHandler = handler
     return this
   }
 }
@@ -362,6 +364,12 @@ const hap: any = {
   Service,
   Formats: { FLOAT: 'float' },
   Perms: { PAIRED_READ: 'pr', NOTIFY: 'ev' },
+  HAPStatus: { SERVICE_COMMUNICATION_FAILURE: -70402 },
+  HapStatusError: class extends Error {
+    constructor(readonly hapStatus: number) {
+      super()
+    }
+  },
 }
 
 function makeMonitor(erds: Record<string, string>, device: any = {}, opts: { accessory?: any, matterApi?: any, model?: any, store?: EnergyStore, history?: EnergyHistory } = {}) {
@@ -412,6 +420,14 @@ describe('energyMonitor over HAP', () => {
     const outlet = accessory.getServiceById('outlet', 'DishwasherEnergy')!
     expect(outlet.chars.get('cname')!.value).toBe('Dishwasher Energy')
     expect(outlet.chars.get(EVE_CONSUMPTION_UUID)!.value).toBe(681)
+    monitor.shutdown()
+  })
+
+  it('refuses a command, as the outlet cannot start or stop the appliance', async () => {
+    const { monitor, accessory } = makeMonitor({ '0x2000': '02', '0x2001': '05' })
+    await vi.advanceTimersByTimeAsync(0)
+    const on = accessory.getServiceById('outlet', 'WasherRunning')!.getCharacteristic(Characteristic.On)
+    expect(() => on.setHandler!()).toThrow(hap.HapStatusError)
     monitor.shutdown()
   })
 
@@ -571,14 +587,13 @@ describe('energyMonitor over Matter', () => {
     monitor.shutdown()
   })
 
-  it('snaps the outlet back when someone taps it', async () => {
+  it('refuses a command, as the outlet cannot start or stop the appliance', async () => {
     const matter = fakeMatterApi()
     const { monitor } = makeMonitor({ '0x2000': '01' }, { energyProtocol: 'matter' }, { matterApi: matter })
     await vi.advanceTimersByTimeAsync(0)
-    matter.updates.length = 0
-    await matter.registered[0].handlers.onOff.on()
-    await vi.advanceTimersByTimeAsync(1500)
-    expect(matter.last('onOff')).toEqual({ onOff: false })
+    for (const command of ['on', 'off', 'toggle']) {
+      await expect(matter.registered[0].handlers.onOff[command]()).rejects.toMatchObject({ hapStatus: -70402 })
+    }
     monitor.shutdown()
   })
 

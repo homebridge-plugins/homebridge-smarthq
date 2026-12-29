@@ -526,17 +526,7 @@ export class SmartHQOven extends deviceBase {
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE
       })
-      .onSet(async () => {
-        // The tile is a read-only display — revert the toggle to the real
-        // state so a tap doesn't silently pretend to work
-        this.infoLog('Cook Time is a read-only display; starting or stopping cooking from HomeKit is not yet supported')
-        cookTimeValve.updateCharacteristic(
-          this.platform.Characteristic.Active,
-          await this.isOvenRunning()
-            ? this.platform.Characteristic.Active.ACTIVE
-            : this.platform.Characteristic.Active.INACTIVE,
-        )
-      })
+      .onSet(() => this.refuseCommand('Cook Time'))
 
     cookTimeValve
       .getCharacteristic(this.platform.Characteristic.InUse)
@@ -752,15 +742,7 @@ export class SmartHQOven extends deviceBase {
           ? this.platform.Characteristic.Active.ACTIVE
           : this.platform.Characteristic.Active.INACTIVE
       })
-      .onSet(async () => {
-        this.infoLog('Lower Cook Time is a read-only display; starting or stopping the lower oven from HomeKit is not supported')
-        lowerCookTimeValve.updateCharacteristic(
-          this.platform.Characteristic.Active,
-          await this.isLowerOvenRunning()
-            ? this.platform.Characteristic.Active.ACTIVE
-            : this.platform.Characteristic.Active.INACTIVE,
-        )
-      })
+      .onSet(() => this.refuseCommand('Lower Cook Time'))
 
     lowerCookTimeValve
       .getCharacteristic(this.platform.Characteristic.InUse)

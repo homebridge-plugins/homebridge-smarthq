@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show no response instead of off when an oven does not give its state
 - fix: show at once in homekit when the lower oven is turned on or off at its panel
 - fix: say in homekit that a command to a smoker failed, as it can only be viewed
+- fix: say in homekit that a command failed for every other tile that can only be viewed
 
 ## v0.11.5 (2026-12-29)
 
