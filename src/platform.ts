@@ -39,7 +39,7 @@ import { SmartHQWaterSoftener } from './devices/waterSoftener.js'
 import { geApi, setGeToken } from './geApi.js'
 import getAccessToken, { refreshAccessToken } from './getAccessToken.js'
 import { endNoResponse, showNoResponse } from './no-response.js'
-import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, wantsWholeDeviceMatter, WS_ROUTINE_HOLD_MS } from './settings.js'
+import { API_TIMEOUT_MS, DISCOVERY_RETRY_MAX_MS, DISCOVERY_RETRY_MS, ERD_TYPES, KEEPALIVE_TIMEOUT, lookupErdName, MAX_TIMER_MS, normaliseErd, PLATFORM_NAME, PLUGIN_NAME, WS_ROUTINE_HOLD_MS } from './settings.js'
 import { SmartHQV2 } from './smarthqV2.js'
 
 const { find, keyBy } = pkg
@@ -2658,11 +2658,16 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
   }
 
   /**
-   * Determine if a device should use Matter based on platform and device config
+   * Whether an appliance is published as a whole over Matter: never, also when an
+   * old config asks for it, as Homebridge has no Matter version of one that works.
+   * Asking for it removed the appliance from HomeKit, with its room and automations,
+   * and put nothing in its place. The Matter energy tiles do not come through here.
    */
-  shouldUseMatter(device: devicesConfig): boolean {
-    // Only on request: see wantsWholeDeviceMatter for why this is not the default
-    return wantsWholeDeviceMatter(this.matterAvailable, this.matterEnabled, device.useMatter)
+  shouldUseMatter(device: devicesConfig & { nickname?: string }): boolean {
+    if (device.useMatter) {
+      this.infoLog(`The "useMatter" setting of ${device.nickname ?? device.applianceId} is not used, as Homebridge cannot show this appliance with Matter. It stays in HomeKit.`)
+    }
+    return false
   }
 
   /**

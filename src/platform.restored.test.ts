@@ -125,4 +125,17 @@ describe('a restored tile', () => {
     await expect(power(oven).handleGetRequest()).rejects.toBe(NO_RESPONSE)
     await expect(power(oven).handleSetRequest(true)).rejects.toBe(NO_RESPONSE)
   })
+
+  it('stays in HomeKit when an old config still asks for Matter', async () => {
+    const oven = restore('A1')
+    platform.matterAvailable = true
+    platform.matterEnabled = true
+    platform.unregisterPlatformAccessories = vi.fn()
+    const deviceData = { applianceId: 'A1', nickname: 'Oven', useMatter: true }
+    const useMatter = platform.shouldUseMatter(deviceData)
+
+    expect(useMatter).toBe(false)
+    expect(platform.shouldUnregisterForMatter(oven, { ...deviceData, useMatter })).toBe(false)
+    expect(platform.unregisterPlatformAccessories).not.toHaveBeenCalled()
+  })
 })
