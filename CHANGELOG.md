@@ -30,6 +30,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show no response for the appliance types that do not work yet
 - fix: turn an air conditioner off also when its temperature cannot be read
 - fix: keep the keurig, and homebridge running, when ge sends an empty value
+- fix: keep both temperatures when a scene sets the fridge and the freezer
 
 ## v0.11.2 (2026-12-28)
 

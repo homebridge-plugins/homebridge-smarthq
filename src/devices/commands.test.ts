@@ -11,6 +11,7 @@ import { geApi } from '../geApi.js'
 import { ERD_TYPES } from '../settings.js'
 import { SmartHQAirConditioner } from './airConditioner.js'
 import { cookModePayload, SmartHQOven } from './oven.js'
+import { encodeCompartmentBytes, SmartHQRefrigerator } from './refrigerator.js'
 
 const COOK_MODE = ERD_TYPES.UPPER_OVEN_COOK_MODE
 const POWER = ERD_TYPES.AIR_CONDITIONER_POWER_STATUS
@@ -90,6 +91,27 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+describe('a scene which sets the fridge and the freezer', () => {
+  const PAIR = ERD_TYPES.TEMPERATURE_SETTING
+
+  it('keeps both temperatures', async () => {
+    const old = encodeCompartmentBytes(37, 0)
+    const { device, sent } = make(SmartHQRefrigerator, { [PAIR]: old }, { [PAIR]: old })
+    device.lastSetpointWrite = Promise.resolve()
+    device.successLog = async () => {}
+
+    await Promise.all([
+      device.writeSetpoint('fridge', 5),
+      device.writeSetpoint('freezer', -20),
+    ])
+
+    expect(sent).toEqual([
+      encodeCompartmentBytes(41, 0),
+      encodeCompartmentBytes(41, -4),
+    ])
+  })
 })
 
 describe('an oven mode switch that is turned off', () => {

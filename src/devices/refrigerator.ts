@@ -125,6 +125,7 @@ export class SmartHQRefrigerator extends deviceBase {
 
   // Matter support override flag
   private useMatterOverride: boolean = false
+  private lastSetpointWrite: Promise<void> = Promise.resolve()
 
   constructor(
     readonly platform: SmartHQPlatform,
@@ -641,11 +642,19 @@ export class SmartHQRefrigerator extends deviceBase {
   }
 
   /**
-   * Shared helper: Write setpoint to ERD
+   * Shared helper: Write setpoint to ERD. Both temperatures are sent as one value,
+   * so when a scene sets both, the second has to wait for the first: it would send
+   * the old temperature of the other one again.
    */
-  private async writeSetpoint(compartment: 'fridge' | 'freezer', temperature: number): Promise<void> {
+  private writeSetpoint(compartment: 'fridge' | 'freezer', temperature: number): Promise<void> {
+    const write = this.lastSetpointWrite.then(() => this.sendSetpoint(compartment, temperature))
+    this.lastSetpointWrite = write.catch(() => {})
+    return write
+  }
+
+  private async sendSetpoint(compartment: 'fridge' | 'freezer', temperature: number): Promise<void> {
     try {
-      const current = await this.readErd(ERD_TYPES.TEMPERATURE_SETTING)
+      const current = await this.readErdForCommand(ERD_TYPES.TEMPERATURE_SETTING)
       const bytes = current
         ? decodeCompartmentBytes(current)
         : undefined
