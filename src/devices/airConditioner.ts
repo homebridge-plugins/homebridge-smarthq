@@ -557,13 +557,15 @@ export class SmartHQAirConditioner extends deviceBase {
 
   public async handleSetActive(value: CharacteristicValue): Promise<void> {
     try {
-      const [powerState, ambientTemperature, targetTemperature] = await Promise.all([
-        this.getPowerStateForCommand(),
-        this.getAmbientTemperature(),
-        this.getTemperature(),
-      ])
+      const powerState = await this.getPowerStateForCommand()
 
       if (value === this.platform.Characteristic.Active.ACTIVE) {
+        // Not above: an "off" has to be sent also when these cannot be read
+        const [ambientTemperature, targetTemperature] = await Promise.all([
+          this.getAmbientTemperature(),
+          this.getTemperature(),
+        ])
+
         // If the air conditioner is currently off, turn it on
         if (powerState === PowerState.OFF) {
           await this.setPowerState(PowerState.ON)

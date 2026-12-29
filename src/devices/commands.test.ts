@@ -162,4 +162,14 @@ describe('an air conditioner that is turned off', () => {
     await device.handleSetActive(0)
     expect(sent).toEqual(['00'])
   })
+
+  it('gets the command also when its temperature cannot be read', async () => {
+    const { device, sent } = make(SmartHQAirConditioner, { [POWER]: '01' }, { [POWER]: '01' })
+    device.getAmbientTemperature = async () => {
+      throw new Error('no value')
+    }
+
+    await device.handleSetActive(0)
+    expect(sent).toEqual(['00'])
+  })
 })
