@@ -32,6 +32,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: keep the keurig, and homebridge running, when ge sends an empty value
 - fix: keep both temperatures when a scene sets the fridge and the freezer
 - fix: do not stop homebridge when a range reports its cooktop during the setup
+- chore(deps): dependency updates
 
 ## v0.11.2 (2026-12-28)
 
