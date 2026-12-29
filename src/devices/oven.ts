@@ -795,7 +795,7 @@ export class SmartHQOven extends deviceBase {
    * Nothing appears if the cavity does not answer for its cook mode, since
    * there would be nothing to write to.
    *
-   * When a read failed, the shape of the last run stays. Without one there is
+   * When a read failed, or the cook mode is not reported this time, the shape of the last run stays. Without one there is
    * nothing to go by, so nothing is added.
    * @param reportsTemperature - whether the cavity reports a real temperature, undefined when not known
    */
@@ -803,12 +803,17 @@ export class SmartHQOven extends deviceBase {
     const hadThermostat = !!this.accessory!.getService('Lower Oven')
     const hadBakeSwitch = !!this.accessory!.getService('Lower Oven Bake')
     const hadControl = hadThermostat || hadBakeSwitch
-    if (!(await this.has_erd_code(ERD_TYPES.LOWER_OVEN_COOK_MODE) ?? hadControl)) {
+    const reportsCookMode = await this.has_erd_code(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+    // A tile of the last run always gets its handlers: without them it would show
+    // its old state, and accept an "off" which is never sent
+    if (!reportsCookMode && !hadControl) {
       this.debugLog('The lower cavity does not report a cook mode, so it gets no cook control')
       return
     }
 
-    const canShowTemperature = reportsTemperature ?? hadThermostat
+    const canShowTemperature = reportsCookMode
+      ? reportsTemperature ?? hadThermostat
+      : hadThermostat
     if (reportsTemperature === undefined && !hadControl) {
       return
     }

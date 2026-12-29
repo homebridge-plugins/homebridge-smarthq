@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HomebridgeAPI } from '../../node_modules/homebridge/dist/api.js'
 import { geApi } from '../geApi.js'
+import { endNoResponse } from '../no-response.js'
 import { ERD_TYPES } from '../settings.js'
 import { SmartHQAdvantium } from './advantium.js'
 import { SmartHQBeverageCenter } from './beverageCenter.js'
@@ -90,6 +91,8 @@ describe('the tiles of an appliance after a restart', () => {
   async function start(Device: any, options = {}): Promise<string[]> {
     const device = { applianceId: 'appliance', nickname: 'Appliance', ...options }
     accessory.context = { device }
+    // As the platform does for a restored accessory
+    endNoResponse(api.hap, accessory)
     const control = new Device({
       api,
       log: {
@@ -405,6 +408,35 @@ describe('the tiles of an appliance after a restart', () => {
       for (const [tile, state] of states()) {
         await expect(state.handleGetRequest(), `${tile} ${state.displayName}`).rejects.toBe(-70402)
       }
+    })
+
+    it.each([
+      ['Lower Oven', 'TargetHeatingCoolingState', doubleOven],
+      ['Lower Oven Bake', 'On', withoutLowerTemperature],
+    ])('say No Response for %s after a restart, and still turn it off', async (tile, type, values) => {
+      erds = {
+        ...values,
+        ...running,
+      }
+      const before = await start(SmartHQOven)
+      vi.mocked(geApi.post).mockClear()
+
+      erds = {
+        ...values,
+        ...running,
+      }
+      delete erds[ERD_TYPES.LOWER_OVEN_COOK_MODE]
+      delete erds[ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE]
+      expect(await start(SmartHQOven)).toEqual(before.filter(name => name !== 'Lower Oven Temperature'))
+      const control = accessory.getService(tile).getCharacteristic(api.hap.Characteristic[type])
+      await expect(control.handleGetRequest()).rejects.toBe(-70402)
+      await control.handleSetRequest(type === 'On'
+        ? false
+        : 0)
+      expect(geApi.post).toHaveBeenCalledWith(
+        `/appliance/appliance/erd/${ERD_TYPES.LOWER_OVEN_COOK_MODE}`,
+        expect.objectContaining({ value: '00000000000000000000000000' }),
+      )
     })
 
     it('leave a mode switch as it was at the start', async () => {

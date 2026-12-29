@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: show at once in homekit when the lower oven is turned on or off at its panel
 - fix: say in homekit that a command to a smoker failed, as it can only be viewed
 - fix: say in homekit that a command failed for every other tile that can only be viewed
+- fix: keep the lower oven tile working when the oven does not give its cook mode at the start
 
 ## v0.11.5 (2026-12-29)
 
