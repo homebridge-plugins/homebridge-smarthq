@@ -47,7 +47,7 @@ Homebridge plugin to integrate SmartHQ appliances into HomeKit
 - Water heaters
 - Coffee and espresso makers
 - Dehumidifiers
-- Smokers
+- Smokers (view only: the plugin cannot turn a smoker on or off, or change its temperature)
 - Induction cooktops
 
 These are recognised, but do not work yet. Their tiles say "No Response":

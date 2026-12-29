@@ -34,9 +34,8 @@ import { deviceBase } from './device.js'
  * A Thermostat gets a real tile showing a temperature, and every value behind
  * it is genuine: the current temperature is the meat probe, the target is the
  * cavity setpoint the active cook mode actually asked for, and the state
- * follows runStatus. The writable characteristics a Thermostat must expose are
- * answered by reverting to the appliance's real value, so the tile cannot be
- * used to change a cook by accident.
+ * follows runStatus. The writable characteristics a Thermostat must expose
+ * refuse every command, so the tile cannot be used to change a cook by accident.
  *
  * It publishes exactly ONE service. Apple Home decides for itself which tile of
  * a multi-service accessory goes in Home View, and it favoured a flat grey
@@ -154,7 +153,6 @@ export class SmartHQSmoker extends deviceBase {
   private deviceId?: string
   private unsubscribe?: () => void
   private unsubscribeConnection?: () => void
-  private revertTimer?: ReturnType<typeof setTimeout>
   private startTimer?: ReturnType<typeof setTimeout>
   private lostTimer?: ReturnType<typeof setTimeout>
   private rereadTimer?: ReturnType<typeof setTimeout>
@@ -226,13 +224,13 @@ export class SmartHQSmoker extends deviceBase {
         ],
       })
       .onGet(() => this.whenKnown(this.heatingState()))
-      .onSet(() => this.revertWrite())
+      .onSet(() => this.refuseCommand('The smoker'))
 
     thermostat
       .getCharacteristic(this.platform.Characteristic.TargetTemperature)
       .setProps({ minValue: HK_TARGET_MIN_C, maxValue: HK_TARGET_MAX_C, minStep: 0.5 })
       .onGet(() => this.whenKnown(clampToHomeKitTarget(this.setpointC ?? HK_TARGET_MIN_C)))
-      .onSet(() => this.revertWrite())
+      .onSet(() => this.refuseCommand('The smoker'))
 
     thermostat
       .getCharacteristic(this.platform.Characteristic.TemperatureDisplayUnits)
@@ -285,18 +283,6 @@ export class SmartHQSmoker extends deviceBase {
     return this.cooking
       ? this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
       : this.platform.Characteristic.CurrentHeatingCoolingState.OFF
-  }
-
-  /**
-   * A Thermostat has to expose writable characteristics, but this device does
-   * not send commands. Put the appliance's real value straight back so the tile
-   * snaps to the truth instead of holding whatever was dialled in.
-   */
-  private revertWrite(): void {
-    void this.debugLog('Smoker is read-only; reverting the requested change')
-    // Held so shutdown can cancel it - otherwise it publishes into an accessory
-    // that is already being torn down
-    this.revertTimer = setTimeout(() => this.publish(), 100)
   }
 
   /** Start, and try again later when that fails: GE may not be reachable yet */
@@ -496,7 +482,7 @@ export class SmartHQSmoker extends deviceBase {
   }
 
   /**
-   * Drop the push subscription and cancel any pending revert.
+   * Drop the push subscription and cancel what is pending.
    *
    * ⚠️ Named `shutdown` deliberately: the platform's teardown calls
    * `control?.shutdown?.()` on every accessory, so anything else is silently
@@ -511,7 +497,5 @@ export class SmartHQSmoker extends deviceBase {
     this.unsubscribe = undefined
     this.unsubscribeConnection?.()
     this.unsubscribeConnection = undefined
-    clearTimeout(this.revertTimer)
-    this.revertTimer = undefined
   }
 }

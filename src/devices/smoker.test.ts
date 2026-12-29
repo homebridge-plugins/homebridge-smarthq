@@ -187,25 +187,6 @@ describe('shutting a smoker down', () => {
     expect(smoker.unsubscribe).toBeUndefined()
   })
 
-  it('cancels a pending revert so it cannot publish into a dead accessory', () => {
-    const smoker = makeSmoker()
-    let published = false
-    smoker.publish = () => {
-      published = true
-    }
-    smoker.revertWrite()
-
-    smoker.shutdown()
-
-    return new Promise<void>((resolve) => {
-      setTimeout(() => {
-        expect(published).toBe(false)
-        expect(smoker.revertTimer).toBeUndefined()
-        resolve()
-      }, 150)
-    })
-  })
-
   it('does not fall over when there was never a subscription', () => {
     expect(() => makeSmoker().shutdown()).not.toThrow()
   })
@@ -286,6 +267,23 @@ describe('starting a smoker', () => {
     await expect(state.handleGetRequest()).rejects.toBe(-70402)
 
     await vi.advanceTimersByTimeAsync(30 * 1000)
+    await expect(state.handleGetRequest()).resolves.toBe(1)
+  })
+
+  /** It was accepted without an error, so Siri said that the smoker was off. */
+  it('refuses commands, as it can only be viewed', async () => {
+    const { smoker, state } = makeSmoker({})
+    await vi.advanceTimersByTimeAsync(0)
+    const { TargetHeatingCoolingState, TargetTemperature } = smoker.api.hap.Characteristic
+    for (const [type, value] of [
+      [TargetHeatingCoolingState, 0],
+      [TargetTemperature, 120],
+    ] as any) {
+      const control = (smoker as any).thermostatService.getCharacteristic(type)
+      const before = control.value
+      await expect(control.handleSetRequest(value)).rejects.toBe(-70402)
+      expect(control.value).toBe(before)
+    }
     await expect(state.handleGetRequest()).resolves.toBe(1)
   })
 

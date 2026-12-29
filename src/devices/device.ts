@@ -721,6 +721,18 @@ export abstract class deviceBase {
   }
 
   /**
+   * For the controls of a tile which only shows a state, as there is no command
+   * for it.
+   *
+   * ⚠️ Do not accept the command and put the old value back: Home and Siri then
+   * say that it worked, and somebody could go by that and leave an oven on.
+   */
+  protected refuseCommand(name: string): never {
+    void this.infoLog(`${name} can only be viewed, so the command from HomeKit was refused`)
+    throw noResponse(this.hap)
+  }
+
+  /**
    * Write an ERD (Electronic Refrigerator Descriptor) value to the SmartHQ API
    *
    * ⚠️ Throws when that did not work. Let it reach the handler which HomeKit or
