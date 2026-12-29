@@ -2114,7 +2114,9 @@ export class SmartHQPlatform implements DynamicPlatformPlugin {
           this.debugLog(`${deviceData.nickname} uuid: ${deviceData.applianceId}`)
         } else {
           existingAccessory.context.device = deviceData
-          existingAccessory.context = { device: deviceData, userId }
+          // Kept, as it is what renews a vacation which HomeKit started (#161)
+          const { WaterHeater } = existingAccessory.context
+          existingAccessory.context = { device: deviceData, userId, WaterHeater }
           existingAccessory.displayName = await this.validateAndCleanDisplayName(displayName, 'configDeviceName', displayName)
           existingAccessory.context.device.firmware = deviceData.firmware ?? await this.getVersion()
           this.api.updatePlatformAccessories([existingAccessory])

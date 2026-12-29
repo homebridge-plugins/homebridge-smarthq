@@ -82,9 +82,14 @@ export function modeHoursRemaining(raw: string | undefined): number | undefined 
  * Whether a heater HomeKit turned off left vacation because its timer ran out,
  * rather than because someone turned it back on at the panel or in the app.
  * The countdown is only published hourly, so two hours of slack (#161).
+ *
+ * Not when it ended more than a day ago. Homebridge was off then, and somebody
+ * can have turned the heater on since.
  */
 export function vacationRanOut(vacationEndsAt: number | undefined, now: number): boolean {
-  return vacationEndsAt !== undefined && now >= vacationEndsAt - 2 * 60 * 60 * 1000
+  return vacationEndsAt !== undefined
+    && now >= vacationEndsAt - 2 * 60 * 60 * 1000
+    && now < vacationEndsAt + 24 * 60 * 60 * 1000
 }
 
 /**
@@ -229,6 +234,7 @@ export class SmartHQWaterHeater extends deviceBase {
         this.accessory!.context.WaterHeater = mode === WATER_HEATER_MODES.VACATION
           ? { keepOff: true, vacationEndsAt: Date.now() + VACATION_HOURS * 60 * 60 * 1000 }
           : { keepOff: false }
+        this.saveContext()
         this.debugLog(`Water Heater set to: ${mode === WATER_HEATER_MODES.VACATION
           ? 'vacation'
           : 'normal'}`)
@@ -275,6 +281,49 @@ export class SmartHQWaterHeater extends deviceBase {
       .onSet(async (value) => {
         this.debugLog(`Water Heater display units set to: ${value}`)
       })
+
+    void this.checkVacationAtStart()
+  }
+
+  /** Written to disk at once, so that it also survives a power cut */
+  private saveContext(): void {
+    this.api.updatePlatformAccessories([this.accessory!])
+  }
+
+  /** The vacation can have ended while Homebridge was not running */
+  private async checkVacationAtStart(): Promise<void> {
+    if (!this.accessory!.context.WaterHeater?.keepOff) {
+      return
+    }
+    try {
+      const mode = await this.readErdOrFail(ERD_TYPES.WATER_HEATER_MODE)
+      if (mode !== undefined && mode !== WATER_HEATER_MODES.VACATION) {
+        await this.renewVacation()
+      }
+    } catch (error: any) {
+      await this.warnLog(`Water Heater could not check its vacation: ${error?.message ?? error}`)
+    }
+  }
+
+  /**
+   * The heater is not on vacation any more while HomeKit has it off. Gives whether
+   * it is back on vacation.
+   */
+  private async renewVacation(): Promise<boolean> {
+    const keep = this.accessory!.context.WaterHeater!
+    if (!vacationRanOut(keep.vacationEndsAt, Date.now())) {
+      // Turned back on at the panel or in the SmartHQ app, so that wins
+      keep.keepOff = false
+      this.saveContext()
+      return false
+    }
+    // HomeKit still has it off, so a vacation that ran out is renewed
+    // rather than the heater quietly coming back on (#161)
+    await this.infoLog('Water Heater vacation ran out while HomeKit has it off, so it is going back on vacation')
+    await this.startVacation()
+    keep.vacationEndsAt = Date.now() + VACATION_HOURS * 60 * 60 * 1000
+    this.saveContext()
+    return true
   }
 
   /**
@@ -345,17 +394,8 @@ export class SmartHQWaterHeater extends deviceBase {
 
       if (erd === ERD_TYPES.WATER_HEATER_MODE) {
         const onVacation = await this.readErd(ERD_TYPES.WATER_HEATER_MODE) === WATER_HEATER_MODES.VACATION
-        if (!onVacation && keep?.keepOff) {
-          if (vacationRanOut(keep.vacationEndsAt, Date.now())) {
-            // HomeKit still has it off, so a vacation that ran out is renewed
-            // rather than the heater quietly coming back on (#161)
-            await this.infoLog('Water Heater vacation ran out while HomeKit has it off, so it is going back on vacation')
-            await this.startVacation()
-            keep.vacationEndsAt = Date.now() + VACATION_HOURS * 60 * 60 * 1000
-            return
-          }
-          // Turned back on at the panel or in the SmartHQ app, so that wins
-          keep.keepOff = false
+        if (!onVacation && keep?.keepOff && await this.renewVacation()) {
+          return
         }
         const state = onVacation
           ? this.platform.Characteristic.TargetHeatingCoolingState.OFF

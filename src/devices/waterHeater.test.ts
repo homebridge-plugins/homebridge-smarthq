@@ -145,7 +145,7 @@ describe('water heater kept off', () => {
     }
   }
 
-  function build() {
+  function build(remembered?: object) {
     const services = new Map<string, ReturnType<typeof makeService>>()
     services.set('AccessoryInformation', makeService())
     const accessory = {
@@ -153,6 +153,7 @@ describe('water heater kept off', () => {
       displayName: 'Water Heater',
       context: {
         device: { features: [] },
+        WaterHeater: remembered,
       } as any,
       getService: (name: string) => services.get(name),
       addService(_type: unknown, name: string) {
@@ -166,6 +167,7 @@ describe('water heater kept off', () => {
     const platform = {
       api: {
         hap: { Characteristic, Service: Characteristic },
+        updatePlatformAccessories: vi.fn(),
       },
       log: Object.assign(vi.fn(), {
         warn: vi.fn(),
@@ -196,6 +198,8 @@ describe('water heater kept off', () => {
       live,
       accessory,
       setTarget,
+      save: platform.api.updatePlatformAccessories,
+      checkAtStart: () => (heater as any).checkVacationAtStart() as Promise<void>,
     }
   }
 
@@ -317,6 +321,58 @@ describe('water heater kept off', () => {
     await t.live('0x4020')
     expect(t.writeErd).toHaveBeenLastCalledWith('0x4020', '01')
     expect(t.writeErd).toHaveBeenCalledTimes(3)
+  })
+
+  describe('after a restart', () => {
+    const endsAt = new Date('2026-12-26T22:00:00Z').getTime()
+
+    /** What the heater says, and at what time Homebridge starts */
+    async function restart(mode: string | undefined, now: string) {
+      vi.useFakeTimers({
+        now: new Date(now),
+      })
+      const t = build({ keepOff: true, vacationEndsAt: endsAt })
+      t.erds['0x4020'] = mode
+      await t.checkAtStart()
+      return t
+    }
+
+    it('still renews the vacation when it runs out later', async () => {
+      const t = await restart('04', '2026-12-20T10:00:00Z')
+      expect(t.writeErd).not.toHaveBeenCalled()
+
+      vi.setSystemTime(endsAt)
+      t.erds['0x4020'] = '01'
+      await t.live('0x4020')
+      expectVacationStarted(t)
+    })
+
+    it('renews a vacation that ran out while Homebridge was off', async () => {
+      const t = await restart('01', '2026-12-27T01:00:00Z')
+      expectVacationStarted(t)
+      expect(t.accessory.context.WaterHeater.vacationEndsAt).toBe(Date.now() + 336 * 60 * 60 * 1000)
+    })
+
+    it.each([
+      ['early', '2026-12-20T10:00:00Z'],
+      ['long ago', '2026-12-29T10:00:00Z'],
+    ])('leaves the heater on when the vacation ended %s', async (_when, now) => {
+      const t = await restart('01', now)
+      expect(t.writeErd).not.toHaveBeenCalled()
+      expect(t.accessory.context.WaterHeater.keepOff).toBe(false)
+    })
+
+    it('decides nothing when the heater cannot be read', async () => {
+      const t = await restart(undefined, '2026-12-27T01:00:00Z')
+      expect(t.writeErd).not.toHaveBeenCalled()
+      expect(t.accessory.context.WaterHeater.keepOff).toBe(true)
+    })
+  })
+
+  it('saves at once that HomeKit has the heater off', async () => {
+    const t = build()
+    await t.setTarget(states.OFF)
+    expect(t.save).toHaveBeenCalledWith([t.accessory])
   })
 
   it('reads the countdown, with FFFF as no limit and 0000 as not known yet', () => {

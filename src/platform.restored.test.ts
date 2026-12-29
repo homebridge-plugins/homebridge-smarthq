@@ -141,6 +141,23 @@ describe('a restored tile', () => {
     await expect(power(oven).handleSetRequest(true)).rejects.toBe(NO_RESPONSE)
   })
 
+  it('of a water heater remembers that HomeKit has it off', async () => {
+    const heater = restore('heater')
+    const off = { keepOff: true, vacationEndsAt: Date.now() + 1000 * 60 * 60 * 24 * 7 }
+    heater.context.WaterHeater = off
+    answers.set('/appliance', {
+      items: [
+        { applianceId: 'heater', type: 'Water Heater', nickname: 'Heater' },
+      ],
+      userId: 'new-user',
+    })
+    answers.set('/appliance/heater/erd/0x4020', { value: '04' })
+    await platform.findDevices()
+
+    expect(heater.context.userId).toBe('new-user')
+    expect(heater.context.WaterHeater).toEqual(off)
+  })
+
   it('stays in HomeKit when an old config still asks for Matter', async () => {
     const oven = restore('A1')
     platform.matterAvailable = true
