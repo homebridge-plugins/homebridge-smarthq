@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. This projec
 
 - chore(github): let Dependabot check for updates once a month, with small updates together
 - fix: show the last known temperature instead of no response while an oven is off
+- fix: keep the tiles of a lower oven that gives no temperature while it is off
 
 ## v0.12.0 (2026-12-29)
 

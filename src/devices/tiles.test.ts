@@ -164,7 +164,6 @@ describe('the tiles of an appliance after a restart', () => {
     const after = await start(SmartHQOven)
     expect(after).not.toContain('Oven Light')
     expect(after).not.toContain('Remote Enabled')
-    expect(after).not.toContain('Lower Oven Light')
   })
 
   it('are not added while it is not known whether the oven has them', async () => {
@@ -435,7 +434,7 @@ describe('the tiles of an appliance after a restart', () => {
       }
       delete erds[ERD_TYPES.LOWER_OVEN_COOK_MODE]
       delete erds[ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE]
-      expect(await start(SmartHQOven)).toEqual(before.filter(name => name !== 'Lower Oven Temperature'))
+      expect(await start(SmartHQOven)).toEqual(before)
       const control = accessory.getService(tile).getCharacteristic(api.hap.Characteristic[type])
       await expect(control.handleGetRequest()).rejects.toBe(-70402)
       await control.handleSetRequest(type === 'On'
@@ -557,11 +556,7 @@ describe('the tiles of an appliance after a restart', () => {
       const before = temperature()
       refuse()
       pushed = {}
-      // Keeps the thermostat of the lower oven, which is otherwise replaced by a switch
-      delete erds[ERD_TYPES.LOWER_OVEN_COOK_MODE]
-      failing = erd => erd === raw
       await start(SmartHQOven)
-      failing = () => false
       expect(temperature()).toBe(before)
       await expect(read()).resolves.toBe(100)
     })
@@ -749,6 +744,298 @@ describe('the tiles of an appliance after a restart', () => {
         erds[ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE] = '0168'
         lastControl.unsupportedErds.clear()
         await expect(temperatureOf('Oven').handleGetRequest()).resolves.toBeCloseTo(182.2, 0)
+      })
+    })
+  })
+
+  /**
+   * A lower oven that gave no temperature at the start was taken for one that has none
+   * (#116). Some ovens only give it while they heat (#8, #109), so a restart while the
+   * oven was off removed tiles, and HomeKit dropped them from scenes and automations.
+   */
+  describe('of a lower oven that gives no temperature while it is off', () => {
+    const { LOWER_OVEN_COOK_MODE, LOWER_OVEN_CURRENT_STATE, LOWER_OVEN_LIGHT, LOWER_OVEN_RAW_TEMPERATURE, OVEN_CONFIGURATION } = ERD_TYPES
+    const NO_MODE = '00000000000000000000000000'
+    const BAKE = '01015E00000000000000000000'
+    const on = {
+      ...doubleOven,
+      [LOWER_OVEN_CURRENT_STATE]: '01',
+    }
+    const off = {
+      ...withoutLowerTemperature,
+      [LOWER_OVEN_COOK_MODE]: NO_MODE,
+      [LOWER_OVEN_CURRENT_STATE]: '00',
+    }
+    /** What a single oven answers (#109) */
+    const single = {
+      [ERD_TYPES.UPPER_OVEN_CURRENT_STATE]: '00',
+      [OVEN_CONFIGURATION]: '0880',
+      [LOWER_OVEN_CURRENT_STATE]: 'CC',
+      [ERD_TYPES.LOWER_OVEN_DISPLAY_TEMPERATURE]: '0000',
+    }
+    const characteristic = (tile: string, type: string) => accessory.getService(tile).getCharacteristic(api.hap.Characteristic[type])
+    const read = (tile: string, type: string) => characteristic(tile, type).handleGetRequest()
+    const lowerTiles = (tiles: string[]) => tiles.filter(name => name.startsWith('Lower'))
+    const push = async (erd: string, value: string) => {
+      erds[erd] = value
+      pushed[erd] = value
+      lastControl.onErdUpdate(erd)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+    /** The live updates of an oven that starts to heat, in the order seen in #8 */
+    const heat = async () => {
+      await push(LOWER_OVEN_COOK_MODE, BAKE)
+      await push(LOWER_OVEN_CURRENT_STATE, '01')
+      await push(LOWER_OVEN_RAW_TEMPERATURE, '00D4') // 212F
+    }
+    const without = (values: Record<string, string>, ...codes: string[]) =>
+      Object.fromEntries(Object.entries(values).filter(([erd]) => !codes.includes(erd)))
+    const configured = (values: Record<string, string>, configuration?: string) => ({
+      ...without(values, OVEN_CONFIGURATION),
+      ...(configuration && { [OVEN_CONFIGURATION]: configuration }),
+    })
+    /** The very same ones: HomeKit does not have a new one in its room any more */
+    const expectSameTiles = (services: any[]) => {
+      expect(accessory.services).toHaveLength(services.length)
+      services.forEach((service, i) => expect(accessory.services[i]).toBe(service))
+    }
+    const expectOffIsSent = async (tile: string, type: string, value: unknown, erd: string, sent: string) => {
+      vi.mocked(geApi.post).mockClear()
+      await characteristic(tile, type).handleSetRequest(value)
+      expect(geApi.post).toHaveBeenCalledWith(`/appliance/appliance/erd/${erd}`, expect.objectContaining({ value: sent }))
+    }
+
+    describe.each([
+      ['shows a second oven', '0888'],
+      ['shows no second oven', '0880'],
+      ['is not reported', undefined],
+    ])('and whose configuration %s', (_name, configuration) => {
+      it('all stay and work after a restart while it is off', async () => {
+        erds = configured(on, configuration)
+        const before = await start(SmartHQOven)
+        expect(lowerTiles(before)).toEqual([
+          'Lower Cook Time',
+          'Lower Oven',
+          'Lower Oven Light',
+          'Lower Oven Temperature',
+          'Lower Probe Temperature',
+        ])
+        await read('Lower Oven', 'CurrentTemperature')
+        const services = [...accessory.services]
+
+        erds = configured(off, configuration)
+        await start(SmartHQOven)
+        expectSameTiles(services)
+
+        await expect(read('Lower Oven', 'TargetHeatingCoolingState')).resolves.toBe(0)
+        await expect(read('Lower Cook Time', 'Active')).resolves.toBe(0)
+        await expect(read('Lower Oven Light', 'On')).resolves.toBe(true)
+        for (const tile of ['Lower Oven', 'Lower Oven Temperature']) {
+          await expect(read(tile, 'CurrentTemperature')).resolves.toBeCloseTo(182.2, 0)
+        }
+        await expectOffIsSent('Lower Oven', 'TargetHeatingCoolingState', 0, LOWER_OVEN_COOK_MODE, NO_MODE)
+
+        await heat()
+        expect(characteristic('Lower Oven', 'TargetHeatingCoolingState').value).toBe(1)
+        expect(characteristic('Lower Oven Temperature', 'CurrentTemperature').value).toBe(100)
+
+        erds = configured(on, configuration)
+        await start(SmartHQOven)
+        expectSameTiles(services)
+      })
+    })
+
+    it('stay and work when it answers nothing at all while it is off', async () => {
+      erds = { ...on }
+      const before = await start(SmartHQOven)
+
+      erds = {}
+      expect(lowerTiles(await start(SmartHQOven))).toEqual(lowerTiles(before))
+      await expect(read('Lower Oven', 'CurrentTemperature')).rejects.toBe(-70402)
+      await expectOffIsSent('Lower Oven', 'TargetHeatingCoolingState', 0, LOWER_OVEN_COOK_MODE, NO_MODE)
+      await expectOffIsSent('Lower Oven Light', 'On', false, LOWER_OVEN_LIGHT, '00')
+    })
+
+    it('stay when it has no cook control', async () => {
+      erds = without(configured(on), LOWER_OVEN_COOK_MODE)
+      const before = await start(SmartHQOven)
+      expect(before).not.toContain('Lower Oven')
+
+      erds = without(configured(off), LOWER_OVEN_COOK_MODE)
+      expect(await start(SmartHQOven)).toEqual(before)
+    })
+
+    it('say No Response for a kept temperature while it is on and gives none', async () => {
+      erds = { ...on }
+      await start(SmartHQOven)
+      erds = { ...off, [LOWER_OVEN_CURRENT_STATE]: '01' }
+      await start(SmartHQOven)
+      for (const tile of ['Lower Oven', 'Lower Oven Temperature']) {
+        await expect(read(tile, 'CurrentTemperature')).rejects.toBe(-70402)
+      }
+    })
+
+    it('are a switch at a first installation, and get the temperature once it heats', async () => {
+      erds = { ...off }
+      const first = lowerTiles(await start(SmartHQOven))
+      expect(first).toEqual([
+        'Lower Cook Time',
+        'Lower Oven Bake',
+        'Lower Oven Light',
+        'Lower Probe Temperature',
+      ])
+      const bakeSwitch = accessory.getService('Lower Oven Bake')
+      const saved = vi.spyOn(api, 'updatePlatformAccessories')
+
+      await heat()
+      const after = accessory.services.map((service: any) => service.displayName)
+      expect(lowerTiles(after).sort()).toEqual([...first, 'Lower Oven', 'Lower Oven Temperature'].sort())
+      expect(accessory.getService('Lower Oven Bake')).toBe(bakeSwitch)
+      expect(saved).toHaveBeenCalledExactlyOnceWith([accessory])
+      // Before anybody opens the Home app
+      expect(characteristic('Lower Oven', 'TargetHeatingCoolingState').value).toBe(1)
+      expect(characteristic('Lower Oven', 'CurrentHeatingCoolingState').value).toBe(1)
+      expect(characteristic('Lower Oven', 'CurrentTemperature').value).toBe(100)
+      expect(characteristic('Lower Oven Temperature', 'CurrentTemperature').value).toBe(100)
+
+      await push(LOWER_OVEN_RAW_TEMPERATURE, '00E6') // 230F
+      expect(characteristic('Lower Oven', 'CurrentTemperature').value).toBe(110)
+      expect(saved).toHaveBeenCalledOnce()
+
+      pushed = {}
+      erds = { ...off }
+      expect(lowerTiles(await start(SmartHQOven))).toEqual(lowerTiles(after).sort())
+    })
+
+    it('come once it heats when nothing showed a second oven before', async () => {
+      erds = configured(off, '0880')
+      expect(lowerTiles(await start(SmartHQOven))).toEqual([])
+
+      await heat()
+      const after = accessory.services.map((service: any) => service.displayName)
+      expect(lowerTiles(after).sort()).toEqual([
+        'Lower Cook Time',
+        'Lower Oven',
+        'Lower Oven Light',
+        'Lower Oven Temperature',
+        'Lower Probe Temperature',
+      ])
+      expect(characteristic('Lower Cook Time', 'Active').value).toBe(1)
+    })
+
+    it('get no switch while the read of the temperature fails, and the thermostat when it works', async () => {
+      erds = { ...on }
+      failing = erd => erd === LOWER_OVEN_RAW_TEMPERATURE
+      const tiles = await start(SmartHQOven)
+      expect(tiles).toContain('Lower Cook Time')
+      expect(tiles).not.toContain('Lower Oven Bake')
+      expect(tiles).not.toContain('Lower Oven')
+
+      failing = () => false
+      await heat()
+      expect(accessory.getService('Lower Oven')).toBeDefined()
+      expect(accessory.getService('Lower Oven Bake')).toBeUndefined()
+    })
+
+    it('come only once when two live updates arrive together', async () => {
+      erds = configured(off, '0880')
+      await start(SmartHQOven)
+      pushed[LOWER_OVEN_RAW_TEMPERATURE] = '00D4'
+      lastControl.onErdUpdate(LOWER_OVEN_RAW_TEMPERATURE)
+      lastControl.onErdUpdate(LOWER_OVEN_RAW_TEMPERATURE)
+      await vi.advanceTimersByTimeAsync(10)
+
+      const tiles = lowerTiles(accessory.services.map((service: any) => service.displayName))
+      expect(tiles).toContain('Lower Oven')
+      expect(new Set(tiles).size).toBe(tiles.length)
+    })
+
+    it('get the thermostat back next to a switch that replaced it, and both work', async () => {
+      erds = { ...off }
+      await start(SmartHQOven)
+      const bakeSwitch = accessory.getService('Lower Oven Bake')
+
+      erds = { ...on }
+      const tiles = await start(SmartHQOven)
+      expect(tiles).toEqual(expect.arrayContaining(['Lower Oven', 'Lower Oven Temperature']))
+      expect(accessory.getService('Lower Oven Bake')).toBe(bakeSwitch)
+      expect(log.info).toHaveBeenCalledWith('Appliance', expect.stringContaining('The Lower Oven Bake switch stays'))
+
+      await push(LOWER_OVEN_COOK_MODE, NO_MODE)
+      expect(characteristic('Lower Oven Bake', 'On').value).toBe(false)
+      expect(characteristic('Lower Oven', 'TargetHeatingCoolingState').value).toBe(0)
+      await push(LOWER_OVEN_COOK_MODE, BAKE)
+      expect(characteristic('Lower Oven Bake', 'On').value).toBe(true)
+      expect(characteristic('Lower Oven', 'TargetHeatingCoolingState').value).toBe(1)
+      await expectOffIsSent('Lower Oven Bake', 'On', false, LOWER_OVEN_COOK_MODE, NO_MODE)
+      await expectOffIsSent('Lower Oven', 'TargetHeatingCoolingState', 0, LOWER_OVEN_COOK_MODE, NO_MODE)
+    })
+
+    it('work again when only the thermostat was left', async () => {
+      const { Thermostat } = api.hap.Service
+      const thermostat = accessory.addService(Thermostat, 'Lower Oven', 'LowerOvenThermostat')
+      erds = configured(off, '0880')
+      expect(lowerTiles(await start(SmartHQOven))).toEqual(expect.arrayContaining([
+        'Lower Cook Time',
+        'Lower Oven',
+        'Lower Oven Light',
+      ]))
+      expect(accessory.getService('Lower Oven')).toBe(thermostat)
+      await expectOffIsSent('Lower Oven', 'TargetHeatingCoolingState', 0, LOWER_OVEN_COOK_MODE, NO_MODE)
+    })
+
+    it('never show a temperature for an oven that never gives one (#116)', async () => {
+      const never = { ...off, [ERD_TYPES.LOWER_OVEN_DISPLAY_TEMPERATURE]: '0064' }
+      erds = { ...never }
+      const before = await start(SmartHQOven)
+      expect(before).toContain('Lower Oven Bake')
+      const services = [...accessory.services]
+
+      await push(LOWER_OVEN_COOK_MODE, BAKE)
+      await push(LOWER_OVEN_CURRENT_STATE, '01')
+      await push(ERD_TYPES.LOWER_OVEN_DISPLAY_TEMPERATURE, '0064')
+      expectSameTiles(services)
+
+      for (const state of ['01', '00']) {
+        erds = { ...never, [LOWER_OVEN_CURRENT_STATE]: state }
+        await start(SmartHQOven)
+        expectSameTiles(services)
+      }
+      expect(before).not.toContain('Lower Oven')
+      expect(before).not.toContain('Lower Oven Temperature')
+    })
+
+    describe('and is not there at all (#109)', () => {
+      const addOldTiles = () => {
+        const { TemperatureSensor, Valve } = api.hap.Service
+        accessory.addService(TemperatureSensor, 'Lower Oven Temperature', 'LowerOvenTemp')
+        accessory.addService(Valve, 'Lower Cook Time', 'LowerCookTime')
+      }
+
+      it('are not added, also not when the single oven heats', async () => {
+        erds = { ...single }
+        expect(lowerTiles(await start(SmartHQOven))).toEqual([])
+        await push(ERD_TYPES.UPPER_OVEN_CURRENT_STATE, '01')
+        await push(ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE, '00D4')
+        await push(LOWER_OVEN_CURRENT_STATE, 'CC')
+        expect(lowerTiles(accessory.services.map((service: any) => service.displayName))).toEqual([])
+      })
+
+      it('are removed when v0.6.0 added them', async () => {
+        addOldTiles()
+        erds = { ...single }
+        expect(lowerTiles(await start(SmartHQOven))).toEqual([])
+      })
+
+      it.each([
+        LOWER_OVEN_RAW_TEMPERATURE,
+        OVEN_CONFIGURATION,
+        LOWER_OVEN_CURRENT_STATE,
+      ])('are not removed while the read of %s fails', async (failed) => {
+        addOldTiles()
+        erds = { ...single }
+        failing = erd => erd === failed
+        expect(lowerTiles(await start(SmartHQOven))).toEqual(expect.arrayContaining(['Lower Cook Time', 'Lower Oven Temperature']))
       })
     })
   })

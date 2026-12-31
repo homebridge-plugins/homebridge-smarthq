@@ -41,6 +41,8 @@ Use `readErdOrFail` for everything a tile shows. It throws for a failed read, wh
 
 The temperature of an oven has one exception (`readTempToShow` in `oven.ts`): some ovens give none while they are off. An oven that says it is off then shows the last known temperature, or 0. One that is on, does not give its state or cannot be read says No Response, as a hot oven must not look cold.
 
+No temperature at the start is also no proof that a lower oven has none (`initializeLowerCavity` in `oven.ts`). A missing answer never removes its tiles: HomeKit drops a removed tile from its room, scenes and automations. So the `Lower Oven Bake` switch stays when the oven later gives its temperature and gets the `Lower Oven` thermostat too. The one exception is a single oven with tiles from v0.6.0 (#109).
+
 `readErd` never throws and gives `undefined` in all these cases, so it is only for the plugin's own work, such as timers. Code outside a HomeKit or Matter handler that calls `readErdOrFail` or `writeErd` must catch the error, as an unhandled rejection stops Homebridge.
 
 ### Device classes (`src/devices/`)

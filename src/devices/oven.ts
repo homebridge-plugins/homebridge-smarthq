@@ -30,6 +30,9 @@ import { deviceBase } from './device.js'
  */
 const OVEN_CONFIGURATION_LOWER_CAVITY_BIT = 0x08
 
+/** What a single oven answers for the state of the lower oven that it does not have (#109) */
+const NO_LOWER_CAVITY_STATE = 'CC'
+
 /**
  * Whether an oven really has a second (lower) cavity.
  *
@@ -229,7 +232,8 @@ export class SmartHQOven extends deviceBase {
   private lowerOvenLight?: Service
   private lowerOvenTempSensor?: Service
   private readonly missingTempsLogged = new Set<string>()
-  private lowerTempRemovalLogged = false
+  /** Whether the lower oven gave its temperature since the start */
+  private lowerTemperatureSeen = false
   private lowerOvenThermostat?: Service
   private lowerOvenBakeSwitch?: Service
   private lastLowerTargetTempF = 350
@@ -665,6 +669,14 @@ export class SmartHQOven extends deviceBase {
     }
   }
 
+  /**
+   * Safe to call again: it also runs when the lower oven gives its first temperature
+   * after the start.
+   *
+   * ⚠️ No temperature is no proof that the lower oven has none. Some ovens only give
+   * it while they heat (#8, #109, #170), so a restart must never remove a tile for
+   * that: HomeKit then drops it from its room, scenes and automations.
+   */
   private async initializeLowerCavity(): Promise<void> {
     // A read that failed says nothing about the oven, so then the tiles of the
     // last run decide
@@ -682,10 +694,8 @@ export class SmartHQOven extends deviceBase {
     if (lowerRawTemperature) {
       this.lowerCavity.lastTempC = erdToC(lowerRawTemperature)
     }
-    // Whether the lower cavity reports its temperature, undefined when not known
-    const reportsTemperature = readFailed
-      ? undefined
-      : lowerRawTemperature !== undefined
+    this.lowerTemperatureSeen ||= lowerRawTemperature !== undefined
+    const temperatureReadFailed = readFailed
 
     // The appliance's own description of its cavities, which catches a real
     // second cavity that does not answer for its temperature (#116)
@@ -698,8 +708,15 @@ export class SmartHQOven extends deviceBase {
       'Lower Probe Temperature',
       'Lower Cook Time',
     ]
-    const isDoubleOven = hasLowerOvenCavity(lowerRawTemperature, ovenConfiguration)
-      || (readFailed && lowerTiles.some(name => this.accessory!.getService(name)))
+    let isDoubleOven = hasLowerOvenCavity(lowerRawTemperature, ovenConfiguration)
+    if (!isDoubleOven && this.hasTile('Lower Oven', 'Lower Oven Bake')) {
+      // Only an oven that was found to be a double oven ever got one of these
+      isDoubleOven = true
+    } else if (!isDoubleOven && this.hasTile(...lowerTiles)) {
+      // v0.6.0 also gave the other tiles to single ovens
+      const lowerState = await read(ERD_TYPES.LOWER_OVEN_CURRENT_STATE)
+      isDoubleOven = readFailed || lowerState?.toUpperCase() !== NO_LOWER_CAVITY_STATE
+    }
 
     if (!isDoubleOven) {
       // Drop any lower-cavity tiles left behind by a cached accessory
@@ -716,8 +733,9 @@ export class SmartHQOven extends deviceBase {
 
     await this.logLowerCavityCookCapability()
 
-    // Lower Oven Light — same on/off shape as the upper light
-    if (await this.has_erd_code(ERD_TYPES.LOWER_OVEN_LIGHT) ?? !!this.accessory!.getService('Lower Oven Light')) {
+    // Lower Oven Light — same on/off shape as the upper light. A tile of the last
+    // run always gets its handlers, as it would accept a command and do nothing
+    if (await this.has_erd_code(ERD_TYPES.LOWER_OVEN_LIGHT) || this.hasTile('Lower Oven Light')) {
       const lowerOvenLight = this.accessory!.getService('Lower Oven Light')
         ?? this.accessory!.addService(this.platform.Service.Lightbulb, 'Lower Oven Light', 'LowerOvenLight')
       this.lowerOvenLight = lowerOvenLight
@@ -734,12 +752,12 @@ export class SmartHQOven extends deviceBase {
     }
 
     // Lower Oven Temperature — a read-only sensor rather than a thermostat,
-    // since cook control is not confirmed for the lower cavity. Only shown when
+    // since cook control is not confirmed for the lower cavity. Only added when
     // the cavity reports a real temperature (#116)
-    await this.syncLowerTempSensor(reportsTemperature)
+    this.syncLowerTempSensor(temperatureReadFailed)
 
     // Lower Oven cook control — only when the cavity answers for its cook mode
-    await this.syncLowerCookControl(reportsTemperature)
+    await this.syncLowerCookControl(temperatureReadFailed)
 
     // Lower Probe Temperature — only once a probe was actually fitted
     await this.syncLowerProbeSensor()
@@ -797,7 +815,7 @@ export class SmartHQOven extends deviceBase {
    * Give the lower cavity the same cook control the upper one has, in whichever
    * shape the appliance can honestly support (#116).
    *
-   * ⚠️ Two shapes, and which one appears is decided by the cavity itself:
+   * ⚠️ Two shapes, and which one is added is decided by the cavity itself:
    * - **Thermostat**, when the cavity reports a real temperature. HomeKit
    *   requires CurrentTemperature on a thermostat, so this shape is only
    *   honest when there is a reading to put in it.
@@ -807,92 +825,90 @@ export class SmartHQOven extends deviceBase {
    *   exactly the tile that was removed for that reason - so the switch starts
    *   a bake at the default target instead and shows no temperature at all.
    *
-   * Nothing appears if the cavity does not answer for its cook mode, since
+   * Nothing is added if the cavity does not answer for its cook mode, since
    * there would be nothing to write to.
    *
-   * When a read failed, or the cook mode is not reported this time, the shape of the last run stays. Without one there is
-   * nothing to go by, so nothing is added.
-   * @param reportsTemperature - whether the cavity reports a real temperature, undefined when not known
+   * ⚠️ Neither is ever removed. An oven that only gives its temperature while it
+   * heats looks like the one of #116 at first. It gets the thermostat later, and
+   * keeps the switch next to it, as that can be in scenes and automations by then.
+   * @param temperatureReadFailed - then it is not known which shape to add
    */
-  private async syncLowerCookControl(reportsTemperature: boolean | undefined): Promise<void> {
-    const hadThermostat = !!this.accessory!.getService('Lower Oven')
-    const hadBakeSwitch = !!this.accessory!.getService('Lower Oven Bake')
-    const hadControl = hadThermostat || hadBakeSwitch
+  private async syncLowerCookControl(temperatureReadFailed: boolean): Promise<void> {
     const reportsCookMode = await this.has_erd_code(ERD_TYPES.LOWER_OVEN_COOK_MODE)
     // A tile of the last run always gets its handlers: without them it would show
     // its old state, and accept an "off" which is never sent
-    if (!reportsCookMode && !hadControl) {
+    const hadThermostat = this.hasTile('Lower Oven')
+    const hadBakeSwitch = this.hasTile('Lower Oven Bake')
+    if (!reportsCookMode && !hadThermostat && !hadBakeSwitch) {
       this.debugLog('The lower cavity does not report a cook mode, so it gets no cook control')
       return
     }
 
-    const canShowTemperature = reportsCookMode
-      ? reportsTemperature ?? hadThermostat
-      : hadThermostat
-    if (reportsTemperature === undefined && !hadControl) {
-      return
+    const showThermostat = hadThermostat || (reportsCookMode && this.lowerTemperatureSeen)
+    if (showThermostat) {
+      if (!hadThermostat && hadBakeSwitch) {
+        this.infoLog('The lower oven now reports its temperature, so the Lower Oven tile has been added. The Lower Oven Bake switch stays, as it can be in your scenes and automations')
+      }
+      this.setUpLowerThermostat()
     }
-
-    // Only one of the two shapes at a time - drop the other if a cached
-    // accessory carries it, or the oven ends up with both
-    const stale = this.accessory!.getService(canShowTemperature ? 'Lower Oven Bake' : 'Lower Oven')
-    if (stale) {
-      this.accessory!.removeService(stale)
+    if (hadBakeSwitch || (!showThermostat && !temperatureReadFailed)) {
+      this.setUpLowerBakeSwitch()
     }
+  }
 
-    if (canShowTemperature) {
-      const thermostat = this.accessory!.getService('Lower Oven')
-        ?? this.accessory!.addService(this.platform.Service.Thermostat, 'Lower Oven', 'LowerOvenThermostat')
-      this.lowerOvenThermostat = thermostat
-      this.setServiceName(thermostat, 'Lower Oven')
-      this.setUpCavityTemperature(thermostat, this.lowerCavity)
-      thermostat
-        .getCharacteristic(this.platform.Characteristic.TargetTemperature)
-        .setProps({ minValue: 76.5, maxValue: 288, minStep: 0.5 })
-        .onGet(async () => {
-          const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          if (current && current.mode !== 0 && current.tempF > 0) {
-            this.lastLowerTargetTempF = current.tempF
-          }
-          return fToC(this.lastLowerTargetTempF)
-        })
-        .onSet(async (value: CharacteristicValue) => {
-          const tempF = Math.round(cToF(value as number) / 5) * 5
-          this.lastLowerTargetTempF = tempF
-          const current = await this.readCookModeForCommand(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          if (current && current.mode !== 0) {
-            await this.writeCookMode(current.mode, tempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          }
-        })
-      thermostat
-        .getCharacteristic(this.platform.Characteristic.CurrentHeatingCoolingState)
-        .setProps({
-          validValues: [0, 1],
-        })
-        .onGet(async () => {
-          return await this.isLowerOvenRunning()
-            ? this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
-            : this.platform.Characteristic.CurrentHeatingCoolingState.OFF
-        })
-      thermostat
-        .getCharacteristic(this.platform.Characteristic.TargetHeatingCoolingState)
-        .setProps({
-          // Auto for Siri, as on the upper oven (#159)
-          validValues: [0, 1, 3],
-        })
-        .onGet(async () => {
-          const current = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
-          return current.mode !== 0
-            ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
-            : this.platform.Characteristic.TargetHeatingCoolingState.OFF
-        })
-        .onSet(async (value: CharacteristicValue) => this.setLowerTargetState(value))
-      thermostat
-        .getCharacteristic(this.platform.Characteristic.TemperatureDisplayUnits)
-        .onGet(async () => this.platform.Characteristic.TemperatureDisplayUnits.FAHRENHEIT)
-      return
-    }
+  private setUpLowerThermostat(): void {
+    const thermostat = this.accessory!.getService('Lower Oven')
+      ?? this.accessory!.addService(this.platform.Service.Thermostat, 'Lower Oven', 'LowerOvenThermostat')
+    this.lowerOvenThermostat = thermostat
+    this.setServiceName(thermostat, 'Lower Oven')
+    this.setUpCavityTemperature(thermostat, this.lowerCavity)
+    thermostat
+      .getCharacteristic(this.platform.Characteristic.TargetTemperature)
+      .setProps({ minValue: 76.5, maxValue: 288, minStep: 0.5 })
+      .onGet(async () => {
+        const current = await this.readCookMode(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        if (current && current.mode !== 0 && current.tempF > 0) {
+          this.lastLowerTargetTempF = current.tempF
+        }
+        return fToC(this.lastLowerTargetTempF)
+      })
+      .onSet(async (value: CharacteristicValue) => {
+        const tempF = Math.round(cToF(value as number) / 5) * 5
+        this.lastLowerTargetTempF = tempF
+        const current = await this.readCookModeForCommand(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        if (current && current.mode !== 0) {
+          await this.writeCookMode(current.mode, tempF, ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        }
+      })
+    thermostat
+      .getCharacteristic(this.platform.Characteristic.CurrentHeatingCoolingState)
+      .setProps({
+        validValues: [0, 1],
+      })
+      .onGet(async () => {
+        return await this.isLowerOvenRunning()
+          ? this.platform.Characteristic.CurrentHeatingCoolingState.HEAT
+          : this.platform.Characteristic.CurrentHeatingCoolingState.OFF
+      })
+    thermostat
+      .getCharacteristic(this.platform.Characteristic.TargetHeatingCoolingState)
+      .setProps({
+        // Auto for Siri, as on the upper oven (#159)
+        validValues: [0, 1, 3],
+      })
+      .onGet(async () => {
+        const current = await this.readCookModeToShow(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+        return current.mode !== 0
+          ? this.platform.Characteristic.TargetHeatingCoolingState.HEAT
+          : this.platform.Characteristic.TargetHeatingCoolingState.OFF
+      })
+      .onSet(async (value: CharacteristicValue) => this.setLowerTargetState(value))
+    thermostat
+      .getCharacteristic(this.platform.Characteristic.TemperatureDisplayUnits)
+      .onGet(async () => this.platform.Characteristic.TemperatureDisplayUnits.FAHRENHEIT)
+  }
 
+  private setUpLowerBakeSwitch(): void {
     const bakeSwitch = this.accessory!.getService('Lower Oven Bake')
       ?? this.accessory!.addService(this.platform.Service.Switch, 'Lower Oven Bake', 'LowerOvenBake')
     this.lowerOvenBakeSwitch = bakeSwitch
@@ -1030,6 +1046,18 @@ export class SmartHQOven extends deviceBase {
   }
 
   /**
+   * The lower oven gave its first temperature since the start, so it now gets the
+   * tiles for it. It is mostly heating by then: they must not say off at first.
+   */
+  private async addLowerTemperatureTiles(): Promise<void> {
+    await this.initializeLowerCavity()
+    // Written to disk at once, so that the tiles also survive a power cut
+    this.api.updatePlatformAccessories([this.accessory!])
+    await this.applyLiveUpdate(ERD_TYPES.LOWER_OVEN_COOK_MODE)
+    await this.applyLiveUpdate(ERD_TYPES.LOWER_OVEN_CURRENT_STATE)
+  }
+
+  /**
    * Whether the lower cavity is currently cooking (any non-zero state).
    */
   private async isLowerOvenRunning(): Promise<boolean> {
@@ -1056,36 +1084,30 @@ export class SmartHQOven extends deviceBase {
   }
 
   /**
-   * Show the lower cavity's temperature only when it reports a real one.
+   * Add the lower cavity's temperature only when it reports a real one.
    *
    * The #116 appliance answers 400 for LOWER_OVEN_RAW_TEMPERATURE, and its
    * display temperature is a placeholder frozen at 100°F - so the tile used to
-   * sit there stating a confident, permanent lie. Mirrors the probe sensor:
-   * safe to call repeatedly, so the tile appears if the cavity starts reporting.
+   * sit there stating a confident, permanent lie. A tile of the last run stays: it
+   * says that the oven gave its temperature before.
    */
-  private async syncLowerTempSensor(reportsTemperature: boolean | undefined): Promise<void> {
-    const staleTemp = this.accessory!.getService('Lower Oven Temperature')
-    if (reportsTemperature ?? staleTemp) {
+  private syncLowerTempSensor(temperatureReadFailed: boolean): void {
+    if (this.lowerTemperatureSeen || this.hasTile('Lower Oven Temperature')) {
       const lowerOvenTempSensor = this.accessory!.getService('Lower Oven Temperature')
         ?? this.accessory!.addService(this.platform.Service.TemperatureSensor, 'Lower Oven Temperature', 'LowerOvenTemp')
       this.lowerOvenTempSensor = lowerOvenTempSensor
-      this.lowerTempRemovalLogged = false
       this.setServiceName(lowerOvenTempSensor, 'Lower Oven Temperature')
       this.setUpCavityTemperature(lowerOvenTempSensor, this.lowerCavity)
       return
     }
+    if (!temperatureReadFailed) {
+      this.infoLog('The lower oven does not report its temperature now, so the Lower Oven Temperature tile is not shown (it appears when the lower oven reports one, which some ovens only do while they heat, and stays from then on)')
+    }
+  }
 
-    if (reportsTemperature === undefined) {
-      return
-    }
-    if (staleTemp) {
-      this.accessory!.removeService(staleTemp)
-    }
-    this.lowerOvenTempSensor = undefined
-    if (!this.lowerTempRemovalLogged) {
-      this.lowerTempRemovalLogged = true
-      this.infoLog('The lower oven does not report its temperature, so the Lower Oven Temperature tile is not shown - the display reading this used to fall back to is a fixed placeholder on some ovens, not a real measurement')
-    }
+  /** Whether the accessory has one of these tiles */
+  private hasTile(...names: string[]): boolean {
+    return names.some(name => this.accessory!.getService(name))
   }
 
   /**
@@ -1587,6 +1609,9 @@ export class SmartHQOven extends deviceBase {
         }
         case ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE:
         case ERD_TYPES.LOWER_OVEN_DISPLAY_TEMPERATURE: {
+          if (erd === ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE && !this.lowerTemperatureSeen) {
+            await this.addLowerTemperatureTiles()
+          }
           await this.showCavityTemperature(this.lowerCavity)
           break
         }
