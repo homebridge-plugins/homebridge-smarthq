@@ -179,7 +179,7 @@ describe('cavity temperature, without the display fallback', () => {
   function ovenReporting(values: Record<string, string | undefined>) {
     const oven = Object.create(SmartHQOven.prototype)
     oven.try_get_erd_value = async (erd: string) => values[erd]
-    oven.readErdOrFail = oven.try_get_erd_value
+    oven.readErdIfCurrent = oven.try_get_erd_value
     return oven
   }
 
@@ -470,7 +470,8 @@ describe('choosing the oven temperature shown', () => {
   function ovenReporting(values: Record<string, string | undefined>, ovenTemperatureSource?: 'raw' | 'display') {
     const oven = Object.create(SmartHQOven.prototype)
     oven.try_get_erd_value = async (erd: string) => values[erd]
-    oven.readErdOrFail = oven.try_get_erd_value
+    oven.readCurrentErd = oven.try_get_erd_value
+    oven.readErdIfCurrent = oven.try_get_erd_value
     oven.device = { ovenTemperatureSource }
     return oven
   }

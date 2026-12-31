@@ -568,16 +568,27 @@ export abstract class deviceBase {
    * unless changes can have been missed since: then it throws too.
    */
   async readErdOrFail(erd: string): Promise<string | undefined> {
+    const value = await this.readErdIfCurrent(erd)
+    if (value === undefined && this.platform.getLastErd(this.getApplianceId(), erd) !== undefined) {
+      await this.debugLog(`ERD ${erd} was last pushed before the live connection was lost, so its value is not known now`)
+      throw noResponse(this.hap)
+    }
+    return value
+  }
+
+  /**
+   * The same, but undefined when the last pushed value is too old. So undefined only
+   * says that GE gives no value now, and it throws only when the read failed.
+   */
+  protected async readErdIfCurrent(erd: string): Promise<string | undefined> {
     const current = await this.readCurrentErd(erd)
     if (current !== undefined) {
       return current
     }
     const last = this.platform.getLastErd(this.getApplianceId(), erd)
-    if (last !== undefined && this.platform.isLastErdOutdated(this.getApplianceId(), erd)) {
-      await this.debugLog(`ERD ${erd} was last pushed before the live connection was lost, so its value is not known now`)
-      throw noResponse(this.hap)
-    }
-    return last
+    return last !== undefined && this.platform.isLastErdOutdated(this.getApplianceId(), erd)
+      ? undefined
+      : last
   }
 
   /**
@@ -588,7 +599,8 @@ export abstract class deviceBase {
     return this.unsupportedErds.has(erd) && this.platform.getLastErd(this.getApplianceId(), erd) === undefined
   }
 
-  private async readCurrentErd(erd: string): Promise<string | undefined> {
+  /** The value of now, never the last pushed one. Throws when the read failed. */
+  protected async readCurrentErd(erd: string): Promise<string | undefined> {
     // Prefer the value the appliance pushed to us over the websocket: it is
     // more current than anything we could fetch, free to read, and proves the
     // ERD works whatever the REST endpoint has previously said about it

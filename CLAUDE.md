@@ -39,6 +39,8 @@ Appliance state is addressed by ERD codes — hex identifiers like `'0x7003'` ma
 
 Use `readErdOrFail` for everything a tile shows. It throws for a failed read, which HomeKit shows as No Response: an oven must not look off because GE had a problem. `undefined` from it means that the appliance does not report the value. For a value that a model pushes but never answers, it gives the last pushed one (`getLastErd`), and throws when that one is too old: once the websocket is down for more than two minutes, and then until the next push (`isLastErdOutdated`). Do not catch its error in an `onGet`.
 
+The temperature of an oven has one exception (`readTempToShow` in `oven.ts`): some ovens give none while they are off. An oven that says it is off then shows the last known temperature, or 0. One that is on, does not give its state or cannot be read says No Response, as a hot oven must not look cold.
+
 `readErd` never throws and gives `undefined` in all these cases, so it is only for the plugin's own work, such as timers. Code outside a HomeKit or Matter handler that calls `readErdOrFail` or `writeErd` must catch the error, as an unhandled rejection stops Homebridge.
 
 ### Device classes (`src/devices/`)

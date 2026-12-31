@@ -61,12 +61,24 @@ describe('the tiles of an appliance after a restart', () => {
   let erds: Record<string, string>
   let failing: (erd: string) => boolean
   let lastControl: any
+  /** What was pushed, and what of it is from before a long time without the live connection */
+  let pushed: Record<string, string>
+  let outdated: Set<string>
+  let log: any
 
   beforeEach(() => {
     vi.useFakeTimers()
     api = new HomebridgeAPI()
     accessory = new api.platformAccessory('Appliance', api.hap.uuid.generate('appliance'))
     failing = () => false
+    pushed = {}
+    outdated = new Set()
+    log = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    }
     vi.mocked(geApi.get).mockReset().mockImplementation(async (url: string) => {
       const erd = url.split('/').at(-1)!
       if (failing(erd) || erds[erd] === undefined) {
@@ -95,18 +107,14 @@ describe('the tiles of an appliance after a restart', () => {
     endNoResponse(api.hap, accessory)
     const control = new Device({
       api,
-      log: {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-        debug: vi.fn(),
-      },
+      log,
       config: {},
       Service: api.hap.Service,
       Characteristic: api.hap.Characteristic,
       accessories: [],
       getLiveErd: () => undefined,
-      getLastErd: () => undefined,
+      getLastErd: (_id: string, erd: string) => pushed[erd],
+      isLastErdOutdated: (_id: string, erd: string) => outdated.has(erd),
     }, accessory, device)
     await vi.advanceTimersByTimeAsync(10)
     control.shutdown?.()
@@ -483,6 +491,266 @@ describe('the tiles of an appliance after a restart', () => {
     // Some ovens refuse it until they heat
     delete erds[erd]
     await expect(read()).rejects.toBe(-70402)
+  })
+
+  /**
+   * Some ovens give no temperature while they are off, which is normal (#170). Only
+   * an oven that says it is off may show the last known one: a hot oven must not look
+   * cold, so all others say No Response.
+   */
+  describe.each([
+    [
+      'Oven',
+      ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE,
+      ERD_TYPES.UPPER_OVEN_CURRENT_STATE,
+    ],
+    [
+      'Lower Oven',
+      ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE,
+      ERD_TYPES.LOWER_OVEN_CURRENT_STATE,
+    ],
+    [
+      'Lower Oven Temperature',
+      ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE,
+      ERD_TYPES.LOWER_OVEN_CURRENT_STATE,
+    ],
+  ])('show for the temperature of %s', (tile, raw, state) => {
+    const temperature = () => accessory.getService(tile).getCharacteristic(api.hap.Characteristic.CurrentTemperature)
+    const read = () => temperature().handleGetRequest()
+    const push = async (erd: string, value: string) => {
+      erds[erd] = value
+      pushed[erd] = value
+      outdated.delete(erd)
+      lastControl.onErdUpdate(erd)
+      await vi.advanceTimersByTimeAsync(10)
+    }
+    /** GE refuses the temperature, and a pushed one is too old */
+    const refuse = () => {
+      delete erds[raw]
+      outdated.add(raw)
+    }
+
+    beforeEach(async () => {
+      erds = { ...doubleOven, [raw]: '0168', [state]: '00' } // 360F
+      await start(SmartHQOven)
+    })
+
+    it('the last known one while it is off and gives none', async () => {
+      await expect(read()).resolves.toBeCloseTo(182.2, 0)
+      refuse()
+      await expect(read()).resolves.toBeCloseTo(182.2, 0)
+      expect(temperature().statusCode).toBe(0)
+      expect(log.warn).not.toHaveBeenCalled()
+    })
+
+    it('the last known one while it is off, also when that was before a lost live connection', async () => {
+      await push(raw, '00D4') // 212F
+      refuse()
+      await expect(read()).resolves.toBe(100)
+
+      erds[state] = '01'
+      await expect(read()).rejects.toBe(-70402)
+    })
+
+    it('the last known one after a restart', async () => {
+      await push(raw, '00D4')
+      const before = temperature()
+      refuse()
+      pushed = {}
+      // Keeps the thermostat of the lower oven, which is otherwise replaced by a switch
+      delete erds[ERD_TYPES.LOWER_OVEN_COOK_MODE]
+      failing = erd => erd === raw
+      await start(SmartHQOven)
+      failing = () => false
+      expect(temperature()).toBe(before)
+      await expect(read()).resolves.toBe(100)
+    })
+
+    it('an error while it is on and gives none', async () => {
+      await read()
+      refuse()
+      erds[state] = '01'
+      await expect(read()).rejects.toBe(-70402)
+    })
+
+    it('an error while it does not say whether it is on', async () => {
+      await read()
+      refuse()
+      delete erds[state]
+      await expect(read()).rejects.toBe(-70402)
+    })
+
+    it.each([
+      [
+        'its temperature',
+        () => (erd: string) => erd === raw,
+      ],
+      [
+        'its state',
+        () => (erd: string) => erd === state,
+      ],
+      [
+        'everything',
+        () => () => true,
+      ],
+    ])('an error while the read of %s fails', async (_read, fails) => {
+      await read()
+      refuse()
+      failing = fails()
+      await expect(read()).rejects.toBe(-70402)
+    })
+
+    it('an error from the moment that it starts to heat, until it gives one', async () => {
+      await read()
+      refuse()
+      await expect(read()).resolves.toBeCloseTo(182.2, 0)
+
+      await push(state, '01')
+      expect(temperature().statusCode).toBe(-70402)
+
+      await push(raw, '00D4')
+      expect(temperature().statusCode).toBe(0)
+      expect(temperature().value).toBe(100)
+
+      // Just turned off, so still hot
+      refuse()
+      await push(state, '00')
+      expect(temperature().statusCode).toBe(0)
+      expect(temperature().value).toBe(100)
+      await expect(read()).resolves.toBe(100)
+    })
+
+    it('the newest one, also when an older answer comes later', async () => {
+      refuse()
+      const readState = lastControl.readErdOrFail.bind(lastControl)
+      let answer = () => {}
+      let reads = 0
+      lastControl.readErdOrFail = async (erd: string) => {
+        const current = await readState(erd)
+        // The second read of the state is the one for the temperature
+        if (erd === state && ++reads === 2) {
+          await new Promise<void>((resolve) => {
+            answer = resolve
+          })
+        }
+        return current
+      }
+      await push(state, '01')
+      await push(raw, '00D4')
+      answer()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(temperature().statusCode).toBe(0)
+      expect(temperature().value).toBe(100)
+    })
+
+    it('a warning in the log only when that is a problem, and then once', async () => {
+      const warnings = () => log.warn.mock.calls.map(([, text]: string[]) => text)
+      refuse()
+      await read()
+      expect(warnings()).toEqual([])
+
+      erds[state] = '01'
+      await expect(read()).rejects.toBe(-70402)
+      await expect(read()).rejects.toBe(-70402)
+      expect(warnings()).toEqual([
+        expect.stringContaining('oven is on but does not report its temperature'),
+      ])
+
+      delete erds[state]
+      await expect(read()).rejects.toBe(-70402)
+      await expect(read()).rejects.toBe(-70402)
+      expect(warnings()).toHaveLength(2)
+      expect(warnings()[1]).toContain('oven does not say whether it is on')
+    })
+  })
+
+  describe('show the temperature of an oven that is off', () => {
+    const temperatureOf = (tile: string) => accessory.getService(tile).getCharacteristic(api.hap.Characteristic.CurrentTemperature)
+    const off = {
+      [ERD_TYPES.UPPER_OVEN_CURRENT_STATE]: '00',
+      [ERD_TYPES.LOWER_OVEN_CURRENT_STATE]: '00',
+    }
+
+    it('as 0 when it never gave one', async () => {
+      erds = { ...off }
+      await start(SmartHQOven)
+      await expect(temperatureOf('Oven').handleGetRequest()).resolves.toBe(0)
+    })
+
+    it('as 0 on the lower thermostat when it never gave one', async () => {
+      erds = {
+        ...doubleOven,
+        ...off,
+      }
+      await start(SmartHQOven)
+      delete erds[ERD_TYPES.LOWER_OVEN_COOK_MODE]
+      delete erds[ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE]
+      await start(SmartHQOven)
+      await expect(temperatureOf('Lower Oven').handleGetRequest()).resolves.toBe(0)
+    })
+
+    it('as the one that was pushed before the oven was set up', async () => {
+      erds = { ...off }
+      pushed[ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE] = '00D4'
+      await start(SmartHQOven)
+      outdated.add(ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE)
+      await expect(temperatureOf('Oven').handleGetRequest()).resolves.toBe(100)
+    })
+
+    it('as the one of the lower oven at the start', async () => {
+      erds = {
+        ...doubleOven,
+        ...off,
+      }
+      await start(SmartHQOven)
+      delete erds[ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE]
+      await expect(temperatureOf('Lower Oven').handleGetRequest()).resolves.toBeCloseTo(182.2, 0)
+    })
+
+    it('the same on both tiles of the lower oven, also when only one was read before', async () => {
+      erds = {
+        ...doubleOven,
+        ...off,
+      }
+      await start(SmartHQOven)
+      erds[ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE] = '00D4'
+      await temperatureOf('Lower Oven').handleGetRequest()
+      delete erds[ERD_TYPES.LOWER_OVEN_RAW_TEMPERATURE]
+      await expect(temperatureOf('Lower Oven').handleGetRequest()).resolves.toBe(100)
+      await expect(temperatureOf('Lower Oven Temperature').handleGetRequest()).resolves.toBe(100)
+    })
+
+    describe('with the number of the front panel', () => {
+      beforeEach(async () => {
+        erds = { ...off, [ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE]: '00D4' }
+        await start(SmartHQOven, { ovenTemperatureSource: 'display' })
+        await expect(temperatureOf('Oven').handleGetRequest()).resolves.toBe(100)
+      })
+
+      it.each([
+        ['nothing', undefined],
+        ['0', '0000'],
+      ])('as the last known one when the panel gives %s', async (_name, value) => {
+        delete erds[ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE]
+        if (value) {
+          erds[ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE] = value
+        }
+        await expect(temperatureOf('Oven').handleGetRequest()).resolves.toBe(100)
+
+        erds[ERD_TYPES.UPPER_OVEN_CURRENT_STATE] = '01'
+        await expect(temperatureOf('Oven').handleGetRequest()).rejects.toBe(-70402)
+      })
+
+      it('as No Response when the panel cannot be read', async () => {
+        failing = erd => erd === ERD_TYPES.UPPER_OVEN_DISPLAY_TEMPERATURE
+        await expect(temperatureOf('Oven').handleGetRequest()).rejects.toBe(-70402)
+
+        // The sensor of the oven is then still good enough
+        erds[ERD_TYPES.UPPER_OVEN_RAW_TEMPERATURE] = '0168'
+        lastControl.unsupportedErds.clear()
+        await expect(temperatureOf('Oven').handleGetRequest()).resolves.toBeCloseTo(182.2, 0)
+      })
+    })
   })
 
   /** Only its light, temperature sensor, probe and cook time followed the lower oven. */
