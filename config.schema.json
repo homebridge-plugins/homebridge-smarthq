@@ -436,6 +436,142 @@
           ]
         }
       },
+      "deviceOptions": {
+        "type": "object",
+        "description": "The options of the Opal ice maker. They are set in the My Devices tab, and are here so that the form keeps them.",
+        "properties": {
+          "opal": {
+            "type": "object",
+            "properties": {
+              "oplAutoShutoffOnBlockingEvent": {
+                "title": "Auto Shutoff on Blocking Event",
+                "type": "boolean"
+              },
+              "opalProductionLimit": {
+                "title": "Production Duration Minutes",
+                "type": "number"
+              },
+              "oplHKCProgressCompleteNotificationPath": {
+                "title": "HKC Progress Complete Notification Path",
+                "type": "string"
+              },
+              "oplHKCIceBucketFullNotificationPath": {
+                "title": "HKC Ice Bucket Full Notification Path",
+                "type": "string"
+              },
+              "oplHKCFilterMaintenanceNotificationPath": {
+                "title": "HKC Filter Maintenance Notification Path",
+                "type": "string"
+              },
+              "oplHKCAddWaterNotificationPath": {
+                "title": "HKC Add Water Notification Path",
+                "type": "string"
+              },
+              "oplHKCDescaleNotificationPath": {
+                "title": "HKC Descale Notification Path",
+                "type": "string"
+              },
+              "oplIceProductionSchedule": {
+                "title": "Opal Ice Production Scheduler",
+                "type": "object",
+                "properties": {
+                  "Monday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "Tuesday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "Wednesday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "Thursday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "Friday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "Saturday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "Sunday": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "title": "Start Time",
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "title": "Enabled",
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "options": {
         "type": "object",
         "properties": {
