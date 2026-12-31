@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix: keep the tiles of a lower oven that gives no temperature while it is off
 - fix(schema): keep the options of the ice maker when the settings are saved
 - feat(ui): use the shared settings page of the homebridge plugins
+- chore: remove ts-node, nodemon and typedoc, which nothing uses
 
 ## v0.12.0 (2026-12-29)
 
