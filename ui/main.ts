@@ -1,4 +1,4 @@
-import { definePluginUi, devicesTab, settingsTab, supportTab } from '@bwp91/plugin-ui-kit'
+import { definePluginUi, deviceFields, devicesTab, EXTERNAL_NOTE, settingsTab, supportTab } from '@bwp91/plugin-ui-kit'
 
 import logo from '../branding/Homebridge_x_SmartHQ.png'
 import Energy from './energy/Energy.vue'
@@ -12,29 +12,23 @@ export default definePluginUi({
   intro: Intro,
   tabs: [
     settingsTab(),
+    {
+      id: 'energy',
+      component: Energy,
+      // Remembers which of its pages was open
+      keep: true,
+      label: 'Energy',
+    },
     devicesTab({
-      fields: [
-        {
-          label: 'Brand',
-          value: device => device.context.device?.brand,
-        },
-        {
-          label: 'Model',
-          value: device => device.context.device?.model,
-        },
-        {
-          label: 'Serial',
-          value: device => device.context.device?.serial,
-        },
-        {
-          label: 'Appliance ID',
-          value: device => device.context.device?.applianceId,
-        },
-        {
-          label: 'Firmware Version',
-          value: device => device.context.device?.firmware,
-        },
-      ],
+      fields: deviceFields({
+        id: device => device.context.device?.applianceId,
+        // The name that SmartHQ has for it
+        idLabel: 'Appliance ID',
+        serialNumber: device => device.context.device?.serial,
+        manufacturer: device => device.context.device?.brand,
+        model: device => device.context.device?.model,
+        firmware: device => device.context.device?.firmware,
+      }),
       config: {
         lists: ['devices'],
         idKey: 'applianceId',
@@ -46,15 +40,8 @@ export default definePluginUi({
         hideKey: 'hide_device',
       },
       actions: IceMakerOptions,
-      note: 'External Accessories Will Not Display Here.',
+      note: EXTERNAL_NOTE,
     }),
-    {
-      id: 'energy',
-      component: Energy,
-      // Remembers which of its pages was open
-      keep: true,
-      label: 'Energy',
-    },
     supportTab(),
   ],
 })

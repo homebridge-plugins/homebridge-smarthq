@@ -1,16 +1,17 @@
+<script setup lang="ts">
+import { UiCard } from '@bwp91/plugin-ui-kit'
+</script>
+
 <template>
-  <p class="lead text-center">
-    Needed to Config:
+  <p>
+    Enter your SmartHQ username and password on the next page.
   </p>
-  <ol>
-    <li class="mb-3">
-      <strong>Username</strong>.
-    </li>
-    <li class="mb-3">
-      <strong>Password</strong>.
-    </li>
-  </ol>
-  <p class="text-center">
-    When GE asks you to accept new terms during the login, the plugin accepts them for you and writes a warning in the log. You can read the terms in the SmartHQ app or on GE's site.
-  </p>
+  <UiCard title="Good to Know">
+    <ul class="uk-steps">
+      <li>
+        When GE asks you to accept new terms during the login, the plugin accepts them for you and writes a warning in the log. You can
+        read the terms in the SmartHQ app or on GE's site.
+      </li>
+    </ul>
+  </UiCard>
 </template>

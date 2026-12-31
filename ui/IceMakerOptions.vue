@@ -2,7 +2,7 @@
 /** The options of the Opal ice maker. The plugin tells which ones there are, in a value of the accessory named "Product Data". */
 import type { Device } from '@bwp91/plugin-ui-kit'
 
-import { changeConfig, saveConfig, showError, useConfig } from '@bwp91/plugin-ui-kit'
+import { changeConfig, CheckBox, saveConfig, showError, useConfig } from '@bwp91/plugin-ui-kit'
 import { computed } from 'vue'
 
 import Schedule from './Schedule.vue'
@@ -67,16 +67,16 @@ const inputOf = (event: Event) => event.target as HTMLInputElement
       :saved="saved(option)"
       :save="value => save(option, value)"
     />
-    <label v-else class="d-flex justify-content-between align-items-center mb-0">
-      <span class="pe-2">{{ option.label }}</span>
+    <CheckBox
+      v-else-if="option.type === 'boolean'"
+      :label="option.label"
+      :model-value="!!saved(option)"
+      @update:model-value="save(option, !!$event)"
+    />
+    <label v-else class="uk-row mb-0">
+      <span>{{ option.label }}</span>
       <input
-        v-if="option.type === 'boolean'"
-        type="checkbox"
-        :checked="!!saved(option)"
-        @change="save(option, inputOf($event).checked)"
-      >
-      <input
-        v-else-if="option.type === 'number'"
+        v-if="option.type === 'number'"
         type="number"
         class="form-control w-50"
         :placeholder="option.placeholder"

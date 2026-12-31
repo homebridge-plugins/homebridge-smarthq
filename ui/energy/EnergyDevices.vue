@@ -2,7 +2,7 @@
 /** The energy settings of all appliances in one table. */
 import type { Models } from './energy.js'
 
-import { changeConfig, getHost, looseId, readConfig, readDevices, saveConfig, showError } from '@bwp91/plugin-ui-kit'
+import { ButtonRow, changeConfig, CheckBox, EmptyText, FormField, getHost, looseId, readConfig, readDevices, saveConfig, SelectBox, showError, UiCard } from '@bwp91/plugin-ui-kit'
 import { onMounted, ref } from 'vue'
 
 import { canSpin, findAppliance, WATTS } from './energy.js'
@@ -21,6 +21,11 @@ interface Row {
 }
 
 const props = defineProps<{ models?: Models }>()
+
+const PROTOCOLS = [
+  { text: 'HAP', value: 'hap' },
+  { text: 'Matter', value: 'matter' },
+]
 
 const rows = ref<Row[]>([])
 const rate = ref<number | string>('')
@@ -158,99 +163,56 @@ async function save(): Promise<void> {
 
 <template>
   <form v-if="isLoaded" novalidate @submit.prevent="save">
-    <p class="uk-small">
-      Turn on estimated energy per appliance and adjust its wattages. Leave a wattage blank to use the default shown. Changes apply after Homebridge restarts.
-    </p>
-    <div class="d-flex mb-3">
-      <label class="flex-fill me-3 uk-small">
-        Electricity rate per kWh
-        <input v-model="rate" type="number" class="form-control" min="0" step="0.001" placeholder="0.31">
-      </label>
-      <label class="flex-fill uk-small">
-        Currency symbol
-        <input v-model="currency" type="text" class="form-control" maxlength="4" placeholder="$">
-      </label>
-    </div>
-    <div class="table-responsive">
-      <table class="uk-small-table energy-table">
-        <thead>
-          <tr>
-            <th scope="col">
-              Appliance
-            </th>
-            <th scope="col">
-              Energy
-            </th>
-            <th scope="col">
-              Protocol
-            </th>
-            <th scope="col">
-              Watts as lux
-            </th>
-            <th v-for="{ field, label } in WATTS" :key="field" scope="col">
-              {{ label }} W
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row.applianceId">
-            <td>
-              {{ row.name }}
-              <div class="uk-muted">
-                {{ row.about }}
-              </div>
-            </td>
-            <td><input v-model="row.showEnergy" type="checkbox" :aria-label="`${row.name} energy`"></td>
-            <td>
-              <select v-model="row.energyProtocol" class="form-control" :aria-label="`${row.name} protocol`">
-                <option value="hap">
-                  HAP
-                </option>
-                <option value="matter">
-                  Matter
-                </option>
-              </select>
-            </td>
-            <td><input v-model="row.showEnergyInHome" type="checkbox" :aria-label="`${row.name} watts as lux`"></td>
-            <td v-for="{ field, label, name } in WATTS" :key="field">
-              <input
-                v-model="row.watts[field]"
-                type="number"
-                class="form-control"
-                min="0"
-                max="10000"
-                step="1"
-                :placeholder="String(row.defaults?.[name] ?? '')"
-                :disabled="name === 'spinWatts' && !canSpin(row.model)"
-                :title="name === 'spinWatts' && !canSpin(row.model) ? 'Washers only' : undefined"
-                :aria-label="`${row.name} ${label} watts`"
-              >
-            </td>
-          </tr>
-          <tr v-if="!rows.length">
-            <td colspan="8" class="uk-muted">
-              No appliances found yet. Restart Homebridge once your SmartHQ login is set, so the plugin can discover them.
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="text-end mt-2">
+    <UiCard title="Energy Settings" text="Turn on estimated energy per appliance and adjust its wattages. Leave a wattage blank to use the default shown. Changes apply after Homebridge restarts.">
+      <div class="uk-fields">
+        <FormField v-slot="{ id }" label="Electricity Rate per kWh">
+          <input :id="id" v-model="rate" type="number" class="form-control" min="0" step="0.001" placeholder="0.31">
+        </FormField>
+        <FormField v-slot="{ id }" label="Currency Symbol">
+          <input :id="id" v-model="currency" type="text" class="form-control" maxlength="4" placeholder="$">
+        </FormField>
+      </div>
+      <EmptyText v-if="!rows.length">
+        No appliances found yet. Restart Homebridge once your SmartHQ login is set, so the plugin can discover them.
+      </EmptyText>
+    </UiCard>
+    <UiCard v-for="row in rows" :key="row.applianceId" :title="row.name" :text="row.about">
+      <div class="uk-fields">
+        <CheckBox v-model="row.showEnergy" label="Show Energy" />
+        <CheckBox v-model="row.showEnergyInHome" label="Show Watts as Lux" />
+      </div>
+      <div class="uk-fields energy-fields">
+        <FormField v-slot="{ id }" label="Protocol">
+          <SelectBox :id="id" v-model="row.energyProtocol" :label="`${row.name} protocol`" :options="PROTOCOLS" />
+        </FormField>
+        <FormField v-for="{ field, label, name } in WATTS" :key="field" v-slot="{ id }" :label="`${label} Watts`">
+          <input
+            :id="id"
+            v-model="row.watts[field]"
+            type="number"
+            class="form-control"
+            min="0"
+            max="10000"
+            step="1"
+            :placeholder="String(row.defaults?.[name] ?? '')"
+            :disabled="name === 'spinWatts' && !canSpin(row.model)"
+            :title="name === 'spinWatts' && !canSpin(row.model) ? 'Washers only' : undefined"
+            :aria-label="`${row.name} ${label} watts`"
+          >
+        </FormField>
+      </div>
+    </UiCard>
+    <ButtonRow>
       <button type="submit" class="btn btn-primary">
-        Save energy settings
+        Save Energy Settings
       </button>
-    </div>
+    </ButtonRow>
   </form>
 </template>
 
 <style scoped>
-.energy-table .form-control {
-  height: auto;
-  min-width: 64px;
-  padding: 2px 5px;
-}
-
-.energy-table select.form-control {
-  min-width: 80px;
+.energy-fields {
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
 }
 </style>

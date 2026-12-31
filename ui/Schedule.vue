@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** A start time for each day of the week. */
-import { getHost, withSpinner } from '@bwp91/plugin-ui-kit'
+import { ButtonRow, CheckBox, DataTable, getHost, withSpinner } from '@bwp91/plugin-ui-kit'
 import { ref } from 'vue'
 
 type Week = Record<string, { enabled: boolean, time: string }>
@@ -40,11 +40,11 @@ async function saveWeek(): Promise<void> {
 </script>
 
 <template>
-  <div class="d-flex justify-content-between align-items-center">
-    <span class="pe-2">{{ label }}</span>
+  <div class="uk-row">
+    <span>{{ label }}</span>
     <button
       type="button"
-      class="btn btn-primary m-0 py-1"
+      class="btn btn-primary uk-row-button"
       :aria-expanded="!!week"
       @click="week ? week = undefined : open()"
     >
@@ -52,45 +52,29 @@ async function saveWeek(): Promise<void> {
     </button>
   </div>
   <form v-if="week" class="mt-3" @submit.prevent="saveWeek">
-    <table class="uk-small-table">
-      <thead>
-        <tr>
-          <th scope="col">
-            Day
-          </th>
-          <th scope="col">
-            Enabled
-          </th>
-          <th scope="col">
-            Start Time
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(day, name) in week" :key="name">
-          <th scope="row">
-            {{ name }}
-          </th>
-          <td><input v-model="day.enabled" type="checkbox" :aria-label="`${name} enabled`"></td>
-          <td>
-            <input
-              v-model="day.time"
-              type="time"
-              class="form-control"
-              :disabled="!day.enabled"
-              :aria-label="`${name} start time`"
-            >
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <div class="text-end mt-2">
-      <button type="button" class="btn btn-secondary" @click="week = undefined">
+    <DataTable :columns="['Day', 'Start Time']">
+      <tr v-for="(day, name) in week" :key="name">
+        <td>
+          <CheckBox v-model="day.enabled" :label="String(name)" />
+        </td>
+        <td>
+          <input
+            v-model="day.time"
+            type="time"
+            class="form-control"
+            :disabled="!day.enabled"
+            :aria-label="`${name} start time`"
+          >
+        </td>
+      </tr>
+    </DataTable>
+    <ButtonRow>
+      <button type="button" class="btn btn-elegant" @click="week = undefined">
         Cancel
       </button>
-      <button type="submit" class="btn btn-primary ms-2">
+      <button type="submit" class="btn btn-primary">
         Save Schedule
       </button>
-    </div>
+    </ButtonRow>
   </form>
 </template>

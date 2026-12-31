@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Monitor } from './energy.js'
 
+import { StateBadge } from '@bwp91/plugin-ui-kit'
 import { computed } from 'vue'
 
 const props = defineProps<{ monitor: Monitor }>()
@@ -20,19 +21,7 @@ const text = computed(() => {
 </script>
 
 <template>
-  <span class="protocol" :class="{ 'protocol-warning': text === 'HAP fallback' }" :title="monitor.fallbackReason">{{ text }}</span>
+  <StateBadge :kind="text === 'HAP fallback' ? 'warning' : 'plain'" :title="monitor.fallbackReason">
+    {{ text }}
+  </StateBadge>
 </template>
-
-<style scoped>
-.protocol {
-  border: 1px solid var(--uk-border);
-  border-radius: 4px;
-  font-size: 0.7rem;
-  padding: 1px 6px;
-  white-space: nowrap;
-}
-
-.protocol-warning {
-  background: rgba(255, 193, 7, 0.2);
-}
-</style>

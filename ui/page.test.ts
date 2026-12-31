@@ -39,9 +39,12 @@ async function openWith(data: Record<string, unknown>, ...path: string[]) {
     await click(label)
   }
   const input = (label: string) => page.find<HTMLInputElement>(`[aria-label="${label}"]`)
-  /** A box that stands inside its label. */
-  const boxOf = (label: string) => page.findAll('label').find(each => each.text().startsWith(label))!.find('input')
-  return { ...opened, boxOf, input }
+  /** A check box in the settings of one appliance. */
+  const switchOf = (appliance: string, label: string) => page.find(`section[aria-label="${appliance}"]`)
+    .findAll('label')
+    .find(each => each.text() === label)!
+    .find('input')
+  return { ...opened, input, switchOf }
 }
 
 describe('the settings page', () => {
@@ -67,15 +70,15 @@ describe('the devices', () => {
     const { choose, text } = await open('My Devices')
     await choose('Device', 'Washer')
     for (const row of [
-      'BrandGE',
+      'ManufacturerGE',
       'Modelwasher-1',
-      'SerialS-WASHER',
+      'Serial NumberS-WASHER',
       'Appliance IDWASHER',
       'Firmware Version1.0.5',
     ]) {
       expect(text()).toContain(row)
     }
-    expect(text()).toContain('External Accessories Will Not Display Here.')
+    expect(text()).toContain('Devices that you add to the Home app one by one (external accessories) are not listed here.')
     expect(text()).not.toContain('Production Duration Minutes')
   })
 
@@ -95,7 +98,7 @@ describe('the options of the ice maker', () => {
   const openIceMaker = async () => {
     const opened = await open('My Devices')
     await opened.choose('Device', 'Kitchen Fridge')
-    await opened.click('Hide this device from HomeKit')
+    await opened.click('Hide this device from Apple Home')
     await opened.choose('Device', 'Ice Maker')
     return opened
   }
@@ -121,8 +124,8 @@ describe('the options of the ice maker', () => {
       { oplHKCAddWaterNotificationPath: '/abc' },
     ],
   ])('are saved right away, with all other changes of this visit: %s', async (_name, label, value, option) => {
-    const { boxOf, host } = await openIceMaker()
-    await boxOf(label).setValue(value)
+    const { box, host } = await openIceMaker()
+    await box(label).setValue(value)
     await flushPromises()
     expect(host.saved).toEqual([
       {
@@ -139,10 +142,10 @@ describe('the options of the ice maker', () => {
   })
 
   it('show what was saved when the device is opened again', async () => {
-    const { boxOf, choose } = await openIceMaker()
-    const limit = () => boxOf('Production Duration Minutes').element.value
+    const { box, choose } = await openIceMaker()
+    const limit = () => box('Production Duration Minutes').element.value
     expect(limit()).toBe('30')
-    await boxOf('Production Duration Minutes').setValue('5')
+    await box('Production Duration Minutes').setValue('5')
     await flushPromises()
     await choose('Device', 'Washer')
     await choose('Device', 'Ice Maker')
@@ -150,10 +153,10 @@ describe('the options of the ice maker', () => {
   })
 
   it('have a start time for each day', async () => {
-    const { click, host, input, page } = await openIceMaker()
+    const { box, click, host, input, page } = await openIceMaker()
     await click('Configure Schedule')
     expect(input('Monday start time').element.disabled).toBe(true)
-    await input('Monday enabled').setValue(true)
+    await box('Monday').setValue(true)
     await input('Monday start time').setValue('09:15')
     await click('Save Schedule')
     const { oplIceProductionSchedule, ...others } = host.saved[0].deviceOptions.opal
@@ -168,7 +171,7 @@ describe('the options of the ice maker', () => {
 
     await click('Configure Schedule')
     expect(input('Monday start time').element.value).toBe('09:15')
-    await input('Monday enabled').setValue(false)
+    await box('Monday').setValue(false)
     await click('Cancel')
     expect(host.saved[0].deviceOptions.opal.oplIceProductionSchedule.Monday.enabled).toBe(true)
   })
@@ -184,12 +187,12 @@ describe('the energy overview', () => {
     const { page, text } = await open('Energy')
     const tiles = page.findAll('.uk-tile').map(tile => tile.findAll('div').map(line => line.text()).join(' '))
     expect(tiles).toEqual([
-      '2.00 kW Using now',
+      '2.00 kW Using Now',
       '0.75 kWh Today',
-      '9.74 kWh This month',
-      '$3.02 Est. cost this month',
+      '9.74 kWh This Month',
+      '$3.02 Est. Cost This Month',
     ])
-    expect(text()).toMatch(/Wash, 40 °C\s*- 0\.25 kWh so far/)
+    expect(text()).toMatch(/Wash, 40 °C · 0\.25 kWh so far/)
     expect(text()).toContain('Always on')
     expect(text()).toContain('HAP fallback')
     expect(text()).toMatch(/Washer, Cottons\s*Yesterday .*, 1 h 35 min, peak 1\.95 kW/)
@@ -274,15 +277,15 @@ describe('the energy overview', () => {
 
 describe('the energy devices', () => {
   it('are each there once, with the name of the fridge and not of its Keurig', async () => {
-    const { input, page } = await open('Energy', 'Devices')
-    const rows = page.findAll('.energy-table tbody tr').map(row => row.find('td').text().replace(/\s+/g, ' '))
+    const { input, page, switchOf } = await open('Energy', 'Devices')
+    const rows = page.findAll('form .uk-card').slice(1).map(card => `${card.find('h6').text()} ${card.find('.uk-hint').text()}`)
     expect(rows).toEqual([
       'Ice Maker opal',
       'Kitchen Fridge Refrigerator, also Keurig',
       'Old Dryer Unknown type',
       'Washer Washer',
     ])
-    expect(input('Washer energy').element.checked).toBe(true)
+    expect(switchOf('Washer', 'Show Energy').element.checked).toBe(true)
     expect(input('Washer protocol').element.value).toBe('matter')
     expect(input('Washer Heater watts').element.value).toBe('2000')
     expect(input('Washer Motor watts').element.placeholder).toBe('150')
@@ -292,24 +295,24 @@ describe('the energy devices', () => {
 
   it('change nothing when they are saved as they are', async () => {
     const { click, host } = await open('Energy', 'Devices')
-    await click('Save energy settings')
+    await click('Save Energy Settings')
     expect(host.saved).toEqual([before])
   })
 
   it('are saved right away, with all other changes of this visit, and without default values', async () => {
-    const { boxOf, choose, click, host, input } = await open('My Devices')
+    const { box, choose, click, host, input, switchOf } = await open('My Devices')
     await choose('Device', 'Ice Maker')
-    await click('Hide this device from HomeKit')
+    await click('Hide this device from Apple Home')
     await click('Energy')
     await click('Devices')
-    await input('Kitchen Fridge energy').setValue(true)
+    await switchOf('Kitchen Fridge', 'Show Energy').setValue(true)
     await input('Kitchen Fridge Standby watts').setValue('50')
     await input('Washer protocol').setValue('hap')
-    await input('Washer watts as lux').setValue(true)
+    await switchOf('Washer', 'Show Watts as Lux').setValue(true)
     await input('Washer Heater watts').setValue('')
-    await boxOf('Electricity rate per kWh').setValue('0.4')
-    await boxOf('Currency symbol').setValue('£')
-    await click('Save energy settings')
+    await box('Electricity Rate per kWh').setValue('0.4')
+    await box('Currency Symbol').setValue('£')
+    await click('Save Energy Settings')
     expect(host.saved).toEqual([
       {
         ...before,
@@ -335,14 +338,14 @@ describe('the energy devices', () => {
   })
 
   it('can take the rate away, also when it was the only option', async () => {
-    const { boxOf, click, host } = await openWith({
+    const { box, click, host } = await openWith({
       config: {
         ...sample.config,
         options: { energyCostPerKwh: 0.31 },
       },
     }, 'Energy', 'Devices')
-    await boxOf('Electricity rate per kWh').setValue('')
-    await click('Save energy settings')
+    await box('Electricity Rate per kWh').setValue('')
+    await click('Save Energy Settings')
     expect(host.saved[0]).not.toHaveProperty('options')
     await click('Overview')
     expect(host.saved[0].devices).toEqual(sample.config.devices)
@@ -362,7 +365,7 @@ describe('the energy devices', () => {
   ])('are not saved with a wrong number: %s %s', async (label, value, message) => {
     const { click, host, input } = await open('Energy', 'Devices')
     await input(label).setValue(value)
-    await click('Save energy settings')
+    await click('Save Energy Settings')
     expect(host.toasts).toEqual([
       { type: 'error', message, title: 'Not saved' },
     ])
@@ -370,29 +373,29 @@ describe('the energy devices', () => {
   })
 
   it('show the newest settings when the tab is opened again', async () => {
-    const { choose, click, host, input } = await open('Energy', 'Devices')
+    const { choose, click, host, switchOf } = await open('Energy', 'Devices')
     await click('My Devices')
     await choose('Device', 'Washer')
     await click('Remove this device from the config')
     await click('Confirm: Remove this device from the config')
     await click('Energy')
-    expect(input('Washer energy').element.checked).toBe(false)
-    await click('Save energy settings')
+    expect(switchOf('Washer', 'Show Energy').element.checked).toBe(false)
+    await click('Save Energy Settings')
     expect(host.saved[0].devices).toEqual([oldDryer])
   })
 })
 
 describe('calibrate', () => {
   it('works out wattages that fit a real meter, and saves them', async () => {
-    const { boxOf, click, host, text } = await open('Energy', 'Calibrate')
-    expect(boxOf('Estimated kWh').element.value).toBe('0.8')
-    await boxOf('Measured kWh').setValue('0.4')
+    const { box, click, host, text } = await open('Energy', 'Calibrate')
+    expect(box('Estimated kWh').element.value).toBe('0.8')
+    await box('Measured kWh').setValue('0.4')
     expect(text()).toContain('50% of the estimate')
     expect(text()).toMatch(/Standby\s*2 W\s*2 W/)
     expect(text()).toMatch(/Motor\s*150 W\s*75 W/)
     expect(text()).toMatch(/Heater\s*2000 W\s*1000 W/)
     expect(text()).not.toContain('times the estimate')
-    await click('Apply these wattages')
+    await click('Apply These Wattages')
     expect(host.saved).toEqual([
       {
         ...before,
@@ -408,13 +411,13 @@ describe('calibrate', () => {
         ],
       },
     ])
-    expect(text()).not.toContain('Apply these wattages')
+    expect(text()).not.toContain('Apply These Wattages')
   })
 
   it('compares whole days of an appliance that is always on, and changes its average', async () => {
-    const { boxOf, choose, click, host, page, text } = await open('Energy', 'Calibrate')
+    const { box, choose, click, host, page, text } = await open('Energy', 'Calibrate')
     await choose('Appliance', 'Kitchen Fridge (Refrigerator)')
-    await boxOf('Measured kWh').setValue('2.16')
+    await box('Measured kWh').setValue('2.16')
     expect(text()).toContain('Enter the estimated kWh, or pick a cycle that has one.')
     // Today is not over, so it cannot be compared
     expect(page.find('[aria-label="Cycle to compare"]').text()).not.toContain(dayKey(dayStart(0)))
@@ -423,7 +426,7 @@ describe('calibrate', () => {
     expect(text()).toMatch(/Motor\s*60 W\s*60 W/)
     expect(text()).not.toMatch(/Spin\s*0 W/)
     expect(text()).toContain('share one set of wattages')
-    await click('Apply these wattages')
+    await click('Apply These Wattages')
     expect(host.saved[0].devices[2]).toEqual({
       applianceId: 'FRIDGE',
       energyStandbyWatts: 90,
@@ -434,21 +437,21 @@ describe('calibrate', () => {
   })
 
   it('has the newest cycles when the tab is opened again', async () => {
-    const { boxOf, click } = await open('Energy', 'Calibrate')
+    const { box, click } = await open('Energy', 'Calibrate')
     await click('Support')
     const next = status()
     next.status!.history!.cycles![0].kwh = 0.9
     readStatus.mockReturnValue(next)
     await click('Energy')
-    expect(boxOf('Estimated kWh').element.value).toBe('0.9')
+    expect(box('Estimated kWh').element.value).toBe('0.9')
   })
 
   it.each([
     ['0', 'Enter the measured kWh as a number above 0.'],
     ['8', 'That is 10.0 times the estimate.'],
   ])('warns about a measurement of %s kWh', async (value, words) => {
-    const { boxOf, text } = await open('Energy', 'Calibrate')
-    await boxOf('Measured kWh').setValue(value)
+    const { box, text } = await open('Energy', 'Calibrate')
+    await box('Measured kWh').setValue(value)
     expect(text()).toContain(words)
   })
 })
@@ -467,7 +470,7 @@ describe('diagnostics', () => {
     expect(text()).toContain('Last reading 20 s ago.')
     expect(text()).toContain('0x9999=01')
 
-    await click('Copy for a bug report')
+    await click('Copy for a Bug Report')
     expect(host.toasts.at(-1)!.title).toBe('Copied')
     expect(reports[0]).toContain('[washer] Washer - Washer Running\nprotocol: wanted matter, using hap (fallback: Matter is not enabled for this bridge), matter registered false\nnow: 1952 W, active true, Wash, 40 °C, total 12.3 kWh\nlast reading: 20 s ago')
     expect(reports[0]).toContain('readings: 0x2000=02\nraw power readings: none')

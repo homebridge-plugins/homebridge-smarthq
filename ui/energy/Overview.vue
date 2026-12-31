@@ -3,7 +3,7 @@ import type { ChartBar } from '@bwp91/plugin-ui-kit'
 
 import type { Status } from './energy.js'
 
-import { BarChart, ChartCard, StatTiles, useConfig } from '@bwp91/plugin-ui-kit'
+import { BarChart, ChartCard, DataTable, EmptyText, ListRow, StatTiles, UiCard, useConfig } from '@bwp91/plugin-ui-kit'
 import { computed } from 'vue'
 
 import { dayKey, dayStart, describeCycle, formatCost, formatKwh, formatWatts } from './energy.js'
@@ -36,7 +36,7 @@ const tiles = computed(() => {
     : '-'
   return [
     {
-      label: 'Using now',
+      label: 'Using Now',
       value: orNothing(formatWatts(monitors.value.reduce((sum, { watts }) => sum + (watts || 0), 0))),
     },
     {
@@ -44,10 +44,10 @@ const tiles = computed(() => {
       value: orNothing(formatKwh(kwhOf(today))),
     },
     {
-      label: 'This month',
+      label: 'This Month',
       value: orNothing(formatKwh(month)),
     },
-    { label: 'Est. cost this month', value: formatCost(month, config.value) || 'Set a rate in Devices' },
+    { label: 'Est. Cost This Month', value: formatCost(month, config.value) || 'Set a rate in Devices' },
   ]
 })
 
@@ -94,89 +94,72 @@ const bars = computed<ChartBar[]>(() => Array.from({ length: DAYS }, (_, index) 
 <template>
   <StatTiles :tiles="tiles" />
 
-  <section v-if="monitors.length" class="uk-card">
-    <div v-for="monitor in monitors" :key="monitor.key" class="d-flex justify-content-between align-items-center py-2">
-      <div class="pe-2">
-        <div>
-          {{ monitor.name }}
-          <span v-if="monitor.tileName && monitor.tileName !== monitor.name" class="uk-small uk-muted">({{ monitor.tileName }})</span>
-        </div>
-        <div class="uk-small uk-muted">
-          {{ monitor.description || (monitor.alwaysOn ? 'Always on' : monitor.active ? 'Running' : 'Idle') }}
-          <template v-if="monitor.cycle">
-            - {{ formatKwh(monitor.cycle.kwh) }} so far
-          </template>
-        </div>
-      </div>
-      <div class="text-end text-nowrap">
-        <strong>{{ formatWatts(monitor.watts || 0) }}</strong>
-        <div><ProtocolBadge :monitor="monitor" /></div>
-      </div>
-    </div>
-  </section>
+  <UiCard v-if="monitors.length" title="Appliances">
+    <ul class="list-group">
+      <ListRow
+        v-for="monitor in monitors"
+        :key="monitor.key"
+        :title="monitor.tileName && monitor.tileName !== monitor.name ? `${monitor.name} (${monitor.tileName})` : monitor.name"
+        :text="[
+          monitor.description || (monitor.alwaysOn ? 'Always on' : monitor.active ? 'Running' : 'Idle'),
+          monitor.cycle && `${formatKwh(monitor.cycle.kwh)} so far`,
+        ].filter(Boolean).join(' · ')"
+      >
+        <template #aside>
+          <div>{{ formatWatts(monitor.watts || 0) }}</div>
+          <ProtocolBadge :monitor="monitor" />
+        </template>
+      </ListRow>
+    </ul>
+  </UiCard>
 
-  <ChartCard title="Last 14 days" :text="series.length ? 'kWh per day' : undefined" :legend="series">
+  <ChartCard title="Last 14 Days" :text="series.length ? 'kWh per day' : undefined" :legend="series">
     <template v-if="series.length">
       <BarChart :bars="bars" bucket="day" :hours="DAYS * 24" :tip-text="formatKwh" />
-      <details class="uk-small my-2">
+      <details class="my-2">
         <summary>Show as a table</summary>
-        <div class="table-responsive">
-          <table class="uk-small-table">
-            <thead>
-              <tr>
-                <th scope="col">
-                  Day
-                </th>
-                <th v-for="{ label, color } in series" :key="color" scope="col">
-                  {{ label }}
-                </th>
-                <th scope="col">
-                  Total
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="bar in bars" :key="bar.t">
-                <th scope="row" class="text-nowrap">
-                  {{ dayKey(bar.t) }}
-                </th>
-                <td v-for="part in bar.parts" :key="part.color">
-                  {{ part.value.toFixed(2) }}
-                </td>
-                <td>{{ bar.value.toFixed(2) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <DataTable class="mt-2" :columns="['Day', ...series.map(({ label }) => ({ text: label, end: true })), { text: 'Total', end: true }]">
+          <tr v-for="bar in bars" :key="bar.t">
+            <td class="text-nowrap">
+              {{ dayKey(bar.t) }}
+            </td>
+            <td v-for="part in bar.parts" :key="part.color" class="text-end">
+              {{ part.value.toFixed(2) }}
+            </td>
+            <td class="text-end">
+              {{ bar.value.toFixed(2) }}
+            </td>
+          </tr>
+        </DataTable>
       </details>
     </template>
-    <p v-else class="uk-small text-muted">
+    <EmptyText v-else>
       Daily totals appear here after the first day of readings.
-    </p>
+    </EmptyText>
   </ChartCard>
 
-  <section class="uk-card">
-    <h6>Recent cycles</h6>
-    <div v-for="cycle in cycles" :key="`${cycle.key} ${cycle.start}`" class="d-flex justify-content-between align-items-center py-2">
-      <div class="pe-2">
-        <div>{{ cycle.name }}{{ cycle.cycle ? `, ${cycle.cycle}` : '' }}</div>
-        <div class="uk-small uk-muted">
-          {{ describeCycle(cycle) }}
-        </div>
-      </div>
-      <div class="text-end text-nowrap">
-        <strong>{{ formatKwh(cycle.kwh) }}</strong>
-        <div class="uk-small uk-muted">
-          {{ formatCost(cycle.kwh, config) }}
-        </div>
-      </div>
-    </div>
-    <p v-if="!cycles.length" class="uk-small text-muted">
+  <UiCard title="Recent Cycles">
+    <ul v-if="cycles.length" class="list-group">
+      <ListRow
+        v-for="cycle in cycles"
+        :key="`${cycle.key} ${cycle.start}`"
+        :title="[cycle.name, cycle.cycle].filter(Boolean).join(', ')"
+        :text="describeCycle(cycle)"
+      >
+        <template #aside>
+          <div>{{ formatKwh(cycle.kwh) }}</div>
+          <div class="uk-hint">
+            {{ formatCost(cycle.kwh, config) }}
+          </div>
+        </template>
+      </ListRow>
+    </ul>
+    <EmptyText v-else>
       Each wash, dry or other cycle is listed here when it finishes.
-    </p>
-  </section>
+    </EmptyText>
+  </UiCard>
 
-  <p class="uk-small text-muted">
+  <p class="uk-hint uk-empty">
     All figures are estimates: SmartHQ reports no power readings, so they are worked out from what each appliance reports. Use Calibrate to match them to a real meter.
   </p>
 </template>

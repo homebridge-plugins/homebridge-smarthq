@@ -2,7 +2,7 @@
 /** The Energy tab. It reads what the plugin writes down every 30 seconds, and changes the same settings as the Settings tab. */
 import type { Models, Status } from './energy.js'
 
-import { ButtonChoice, errorText, request, showError, withSpinner } from '@bwp91/plugin-ui-kit'
+import { ButtonChoice, ButtonRow, errorText, NoticeBox, request, showError, withSpinner } from '@bwp91/plugin-ui-kit'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import Calibrate from './Calibrate.vue'
@@ -72,11 +72,11 @@ watch(() => props.active, (active) => {
 }, { immediate: true })
 onBeforeUnmount(close)
 
-const notice = computed(() => {
+const notice = computed<{ kind: 'info' | 'warning', text: string } | null>(() => {
   const { error, found, status: written } = status.value
   if (!found || !written) {
     return {
-      kind: 'secondary',
+      kind: 'info',
       text: error ?? 'No energy data yet. Turn on energy for an appliance in the Devices tab, save, and restart Homebridge. Readings appear here within a minute.',
     }
   }
@@ -91,22 +91,24 @@ const notice = computed(() => {
 </script>
 
 <template>
-  <div class="text-center mb-3">
-    <ButtonChoice
-      v-model="chosen"
-      label="Energy sections"
-      :options="[
-        { text: 'Overview', value: 'overview' },
-        { text: 'Devices', value: 'devices' },
-        { text: 'Calibrate', value: 'calibrate' },
-        { text: 'Diagnostics', value: 'diagnostics' },
-      ]"
-    />
+  <div>
+    <ButtonRow>
+      <ButtonChoice
+        v-model="chosen"
+        label="Energy sections"
+        :options="[
+          { text: 'Overview', value: 'overview' },
+          { text: 'Devices', value: 'devices' },
+          { text: 'Calibrate', value: 'calibrate' },
+          { text: 'Diagnostics', value: 'diagnostics' },
+        ]"
+      />
+    </ButtonRow>
+    <template v-if="active && shown">
+      <NoticeBox v-if="notice" :kind="notice.kind">
+        {{ notice.text }}
+      </NoticeBox>
+      <component :is="PAGES[shown]" :status="status" :models="models" />
+    </template>
   </div>
-  <template v-if="active && shown">
-    <div v-if="notice" class="alert" :class="`alert-${notice.kind}`" role="status">
-      {{ notice.text }}
-    </div>
-    <component :is="PAGES[shown]" :status="status" :models="models" />
-  </template>
 </template>

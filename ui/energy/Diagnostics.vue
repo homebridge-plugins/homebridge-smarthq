@@ -2,7 +2,7 @@
 /** The readings behind each estimate, to find out why a number is wrong. */
 import type { Monitor, Status } from './energy.js'
 
-import { copyText, getHost } from '@bwp91/plugin-ui-kit'
+import { ButtonRow, copyText, DataTable, EmptyText, getHost, NoticeBox, UiCard } from '@bwp91/plugin-ui-kit'
 import { computed } from 'vue'
 
 import { formatAgo, formatKwh, formatWatts, nowOf, WATTS } from './energy.js'
@@ -62,52 +62,41 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <div class="d-flex justify-content-between align-items-center mb-2">
-    <div class="uk-small">
-      {{ written ? `Plugin ${written.pluginVersion ?? ''}, status updated ${age}` : 'No status file yet.' }}
-    </div>
-    <button type="button" class="btn btn-primary py-1" @click="copy">
-      Copy for a bug report
+  <p class="uk-hint uk-empty">
+    {{ written ? `Plugin ${written.pluginVersion ?? ''}, status updated ${age}.` : 'No status file yet.' }}
+  </p>
+  <ButtonRow>
+    <button type="button" class="btn btn-primary" @click="copy">
+      Copy for a Bug Report
     </button>
-  </div>
-  <section v-for="monitor in monitors" :key="monitor.key" class="uk-card uk-small">
-    <div class="d-flex justify-content-between">
-      <h6>{{ monitor.name }} - {{ monitor.label }}</h6>
-      <div><ProtocolBadge :monitor="monitor" /></div>
-    </div>
-    <div v-if="monitor.fallbackReason">
+  </ButtonRow>
+  <UiCard v-for="monitor in monitors" :key="monitor.key" :title="`${monitor.name} - ${monitor.label}`">
+    <template #aside>
+      <ProtocolBadge :monitor="monitor" />
+    </template>
+    <NoticeBox v-if="monitor.fallbackReason" kind="warning">
       Matter unavailable: {{ monitor.fallbackReason }}
-    </div>
+    </NoticeBox>
     <div>
       Now {{ formatWatts(monitor.watts) }}{{ monitor.description ? `, ${monitor.description}` : '' }}. Total {{ formatKwh(monitor.totalKwh) }}. Last reading {{ lastReading(monitor, 'not yet') }}.
     </div>
-    <div>Wattages {{ wattsText(monitor) }}</div>
-    <table class="uk-small-table my-2">
-      <thead>
-        <tr>
-          <th scope="col">
-            Reading
-          </th>
-          <th scope="col">
-            Value
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(value, name) in monitor.erds" :key="name">
-          <td><code>{{ name }}</code></td>
-          <td><code>{{ value }}</code></td>
-        </tr>
-        <tr v-if="!Object.keys(monitor.erds).length">
-          <td colspan="2" class="uk-muted">
-            No readings yet
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <div>Possible real power readings: {{ pairs(monitor.rawPowerErds).join(' ') || 'none reported' }}</div>
-  </section>
-  <p v-if="!monitors.length" class="uk-small text-muted">
+    <div class="mb-3">
+      Wattages: {{ wattsText(monitor) }}.
+    </div>
+    <DataTable v-if="Object.keys(monitor.erds).length" :columns="['Reading', 'Value']">
+      <tr v-for="(value, name) in monitor.erds" :key="name">
+        <td><code>{{ name }}</code></td>
+        <td><code>{{ value }}</code></td>
+      </tr>
+    </DataTable>
+    <EmptyText v-else>
+      No readings yet.
+    </EmptyText>
+    <div class="uk-hint">
+      Possible real power readings: {{ pairs(monitor.rawPowerErds).join(' ') || 'none reported' }}
+    </div>
+  </UiCard>
+  <EmptyText v-if="!monitors.length">
     Nothing to show until an appliance has energy turned on.
-  </p>
+  </EmptyText>
 </template>
