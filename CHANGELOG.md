@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. This projec
 - fix(schema): keep the options of the ice maker when the settings are saved
 - feat(ui): use the shared settings page of the homebridge plugins
 - chore: remove ts-node, nodemon and typedoc, which nothing uses
+- ci: use the same release workflow as the other plugins
 
 ## v0.12.0 (2026-12-29)
 
