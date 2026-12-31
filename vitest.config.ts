@@ -1,10 +1,10 @@
 import path from 'node:path'
 
-export default {
-  resolve: {
-    alias: {
-      '@opal': path.resolve(__dirname, 'src/devices/OpalIceMaker'),
-      '@root': path.resolve(__dirname, 'src'),
-    },
+import { uiKitTests } from '@bwp91/plugin-ui-kit/vitest'
+
+export default uiKitTests({
+  alias: {
+    '@opal': path.resolve(import.meta.dirname, 'src/devices/OpalIceMaker'),
+    '@root': path.resolve(import.meta.dirname, 'src'),
   },
-}
+})
