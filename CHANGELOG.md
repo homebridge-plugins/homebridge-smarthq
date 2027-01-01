@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. This projec
 - ci: use the same release workflow as the other plugins
 - fix(ui): give the settings page the same look as in the other plugins
 - chore(github): use the default code scanning of github, without a workflow file
+- chore(lint): turn off three old rules for vue files
 
 ## v0.12.0 (2026-12-29)
 
